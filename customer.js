@@ -483,9 +483,9 @@
       }
     }
 
-    // UPI QR (shown when PhonePe is disabled OR as secondary manual fallback)
+    // UPI QR (prepared hidden behind button "A. Scan QR")
+    if ($('upiSection')) $('upiSection').classList.add('hidden');
     if (!ppEnabled && cfg.upiId && cfg.upiId.trim()) {
-      $('upiSection').classList.remove('hidden');
       $('upiMissingNotice').classList.add('hidden');
       const pa = encodeURIComponent(cfg.upiId.trim());
       const pn = encodeURIComponent((cfg.upiPayeeName || cfg.shopName || 'Print Shop').slice(0, 40));
@@ -501,10 +501,8 @@
         : 'UTR / Transaction Reference (Optional)';
       window.OfflineQR.renderToElement($('upiQrFrame'), upiUrl, 220);
     } else if (ppEnabled) {
-      $('upiSection').classList.add('hidden');
       $('upiMissingNotice').classList.add('hidden');
     } else {
-      $('upiSection').classList.add('hidden');
       $('upiMissingNotice').classList.remove('hidden');
     }
 
@@ -935,6 +933,15 @@
     });
     $('copiesInput').addEventListener('input', updatePricingUI);
 
+    if ($('btnChooseScanQR')) {
+      $('btnChooseScanQR').addEventListener('click', () => {
+        if ($('upiSection')) {
+          $('upiSection').classList.remove('hidden');
+          $('upiSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        openQrScanner();
+      });
+    }
     if ($('btnSaveQr')) $('btnSaveQr').addEventListener('click', downloadUpiQrImage);
     if ($('btnCopyUpiId')) $('btnCopyUpiId').addEventListener('click', copyUpiId);
     if ($('btnOpenScanner')) $('btnOpenScanner').addEventListener('click', openQrScanner);
