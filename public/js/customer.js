@@ -491,11 +491,16 @@
       const pa = encodeURIComponent(cfg.upiId.trim());
       const pn = encodeURIComponent((cfg.upiPayeeName || cfg.shopName || 'Print Shop').slice(0, 40));
       const am = Number(j.totalAmount).toFixed(2);
-      // Generate a STATIC merchant QR (NO pre-filled &am= amount) so customer types amount manually
-      // and NPCI/PhonePe allows scanning cleanly without any link/amount block!
-      const upiUrl = `upi://pay?pa=${pa}&pn=${pn}&cu=INR`;
+      // Build UPI app links WITHOUT pre-filled &am= so customer types amount manually in the chosen app
+      const upiQuery = `pa=${pa}&pn=${pn}&cu=INR`;
+      const upiUrl = `upi://pay?${upiQuery}`;
       state.currentUpiUrl = upiUrl;
 
+      if ($('upiDeepLink')) $('upiDeepLink').href = upiUrl;
+      if ($('linkPhonePe')) $('linkPhonePe').href = `phonepe://pay?${upiQuery}`;
+      if ($('linkGPay')) $('linkGPay').href = `tez://upi/pay?${upiQuery}`;
+      if ($('linkPaytm')) $('linkPaytm').href = `paytmmp://pay?${upiQuery}`;
+      if ($('linkBhim')) $('linkBhim').href = `bhim://pay?${upiQuery}`;
       $('upiIdPill').textContent = `UPI ID: ${cfg.upiId.trim()}`;
       $('utrLabel').textContent = cfg.requireUtrForUpi
         ? 'UTR / Transaction Reference (Required for Online)'
