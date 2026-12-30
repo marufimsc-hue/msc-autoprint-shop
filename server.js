@@ -426,6 +426,7 @@ function sanitizeJobForCustomer(job) {
     paymentMethod: job.paymentMethod,
     phonepeMerchantOrderId: job.phonepeMerchantOrderId || '',
     utrRef: job.utrRef || '',
+    cashCode: job.cashCode || '',
     printer: job.printer,
     colorMode: job.colorMode,
     copies: job.copies,
@@ -1198,8 +1199,11 @@ async function handleApi(req, res, urlObj) {
         return sendError(res, 400, 'Please enter a valid UPI UTR number or choose Cash Payment');
       }
 
+      // Generate a unique 4-digit counter verification code for secure Cash orders
+      const cashCode = isCashRef ? String(crypto.randomInt(1000, 10000)) : '';
       job.paymentMethod = isCashRef ? 'cash' : methodType;
-      job.utrRef = isCashRef ? (utrRef && !/^(cash|کیس|کیش)$/i.test(utrRef) ? `CASH (${utrRef})` : 'CASH') : utrRef;
+      job.utrRef = isCashRef ? `CASH-${cashCode}` : utrRef;
+      job.cashCode = cashCode;
       job.paidAt = new Date().toISOString();
       job.requiresApproval = Boolean(settings.approvalControlEnabled);
 
@@ -1217,10 +1221,10 @@ async function handleApi(req, res, urlObj) {
           dispatchJobPrint(job);
         }
       } else if (isCashRef) {
-        // Cash payment flow — always waits for Admin approval to prevent unpaid prints
+        // Secured Cash payment flow — requires showing Cash Code at counter + Admin Allow & Print
         job.paymentStatus = 'pending_verification';
         job.status = 'awaiting_approval';
-        job.printMessage = 'Cash payment submitted. Please pay at the counter — Admin will click Allow & Print.';
+        job.printMessage = `Cash Order! Show Code CASH-${cashCode} and pay at the counter. Printing starts only after Admin approves.`;
         saveJobs();
         broadcastJob(job);
       } else {
