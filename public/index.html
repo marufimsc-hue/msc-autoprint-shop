@@ -166,12 +166,12 @@
         </div>
       </div>
 
-      <!-- Clean 2-Button Payment Choice: Pay via UPI Apps | Secure Cash -->
+      <!-- Clean 2-Button Payment Choice: Manual Scan & Pay | Secure Cash -->
       <div id="paymentChoiceGrid" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0;">
         <button type="button" id="btnChooseUpiApps" class="card" style="margin:0;padding:18px 12px;text-align:center;cursor:pointer;border:2px solid #5f259f;background:#f5f3ff;">
-          <div style="font-size:1.9rem;line-height:1;">💳</div>
-          <div style="font-weight:900;font-size:1.02rem;color:#5b21b6;margin-top:6px;">Pay Online</div>
-          <div style="font-size:0.78rem;color:#6d28d9;margin-top:3px;">All UPI Apps</div>
+          <div style="font-size:1.9rem;line-height:1;">📲</div>
+          <div style="font-weight:900;font-size:1.02rem;color:#5b21b6;margin-top:6px;">Scan &amp; Pay</div>
+          <div style="font-size:0.78rem;color:#6d28d9;margin-top:3px;">Type Amount Manually</div>
         </button>
         <button type="button" id="btnCashPay" class="card" style="margin:0;padding:18px 12px;text-align:center;cursor:pointer;border:2px solid #0284c7;background:#f0f9ff;">
           <div style="font-size:1.9rem;line-height:1;">💵</div>
@@ -180,32 +180,30 @@
         </button>
       </div>
 
-      <!-- Direct UPI Apps Section (Shown after tapping Pay Online) -->
+      <!-- Simple Manual QR Scan & Pay Instructions (No Auto-Link / No NPCI Block!) -->
       <div id="upiSection" class="pay-qr-box hidden">
-        <div style="font-weight:900;font-size:0.98rem;margin-bottom:4px;">Choose Your Payment App</div>
-        <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:12px;">
-          Tap any app installed on your phone to pay directly.
+        <div style="font-weight:900;font-size:1rem;color:#5b21b6;margin-bottom:6px;">Scan Counter QR &amp; Pay Manually</div>
+
+        <div style="background:#f5f3ff;border:2px dashed #7c3aed;border-radius:12px;padding:12px 14px;margin:8px auto 12px;max-width:340px;">
+          <div style="font-size:0.78rem;font-weight:700;color:#6d28d9;">EXACT AMOUNT TO TYPE</div>
+          <div id="manualPayAmount" style="font-size:1.9rem;font-weight:900;color:#4c1d95;margin-top:2px;">₹5</div>
         </div>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;width:100%;max-width:340px;margin:0 auto;">
-          <a href="#" id="linkPhonePe" class="btn btn-sm" style="background:#5f259f;color:#fff;padding:12px 10px;text-decoration:none;justify-content:center;font-weight:800;">PhonePe</a>
-          <a href="#" id="linkGPay" class="btn btn-sm" style="background:#1a73e8;color:#fff;padding:12px 10px;text-decoration:none;justify-content:center;font-weight:800;">Google Pay</a>
-          <a href="#" id="linkPaytm" class="btn btn-sm" style="background:#00baf2;color:#0f172a;padding:12px 10px;text-decoration:none;justify-content:center;font-weight:800;">Paytm</a>
-          <a href="#" id="upiDeepLink" class="btn btn-primary btn-sm" style="padding:12px 10px;text-decoration:none;justify-content:center;font-weight:800;">All UPI Apps</a>
+        <div style="text-align:left;max-width:340px;margin:0 auto 12px;font-size:0.86rem;line-height:1.55;color:#1e293b;background:#fff;border:1px solid var(--border);border-radius:12px;padding:12px 14px;">
+          <div><strong>1.</strong> Open <strong>PhonePe, GPay, or Paytm</strong> on your phone.</div>
+          <div><strong>2.</strong> Scan the <strong>shop counter QR code</strong> (or QR below).</div>
+          <div><strong>3.</strong> Manually enter the amount above and pay.</div>
+          <div><strong>4.</strong> Tap <strong>I Have Paid</strong> below — Admin will approve &amp; print!</div>
         </div>
 
-        <div style="margin-top:14px;">
+        <div class="qr-frame" id="upiQrFrame" style="margin:8px auto;"></div>
+        <div style="margin-top:10px;">
           <div class="upi-pill" id="upiIdPill">UPI: -</div>
           <button type="button" class="btn btn-outline btn-sm" id="btnCopyUpiId" style="margin-left:6px;">Copy UPI ID</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btnSaveQr" style="margin-left:6px;">Save QR</button>
         </div>
 
-        <details style="margin-top:14px;width:100%;max-width:340px;text-align:center;">
-          <summary style="cursor:pointer;font-size:0.82rem;font-weight:700;color:var(--primary);">Show QR Code Instead (Backup)</summary>
-          <div class="qr-frame" id="upiQrFrame" style="margin:10px auto;"></div>
-          <button type="button" class="btn btn-outline btn-sm" id="btnSaveQr">Save QR Image</button>
-        </details>
-
-        <div class="field" style="width:100%;max-width:340px;margin:16px auto 0;text-align:left;">
+        <div class="field" style="width:100%;max-width:340px;margin:14px auto 0;text-align:left;">
           <label for="utrInput" id="utrLabel">UTR / Transaction Reference (Optional)</label>
           <input type="text" id="utrInput" class="input" maxlength="64" placeholder="Enter last digits or 12-digit UTR" />
         </div>
