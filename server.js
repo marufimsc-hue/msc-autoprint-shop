@@ -1184,21 +1184,22 @@ async function handleApi(req, res, urlObj) {
         return sendError(res, 400, 'No documents attached to this job');
       }
       const body = await readJsonBody(req);
-      const methodType = body.method === 'test' ? 'test' : 'upi';
+      const rawMethod = String(body.method || 'upi').toLowerCase();
+      const methodType = rawMethod === 'test' ? 'test' : (rawMethod === 'cash' ? 'cash' : 'upi');
 
       if (methodType === 'test' && !settings.testMode) {
         return sendError(res, 403, 'Test mode payments are currently disabled by admin');
       }
 
       const utrRef = String(body.utrRef || '').trim().slice(0, 64);
-      const isCashRef = methodType === 'upi' && /^(cash|کیس|کیش)$/i.test(utrRef);
+      const isCashRef = methodType === 'cash' || (methodType === 'upi' && /^(cash|کیس|کیش)$/i.test(utrRef));
 
       if (methodType === 'upi' && settings.requireUtrForUpi && !isCashRef && utrRef.length < 6) {
-        return sendError(res, 400, 'Please enter a valid UPI UTR number or type "Cash"');
+        return sendError(res, 400, 'Please enter a valid UPI UTR number or choose Cash Payment');
       }
 
       job.paymentMethod = isCashRef ? 'cash' : methodType;
-      job.utrRef = isCashRef ? 'CASH' : utrRef;
+      job.utrRef = isCashRef ? (utrRef && !/^(cash|کیس|کیش)$/i.test(utrRef) ? `CASH (${utrRef})` : 'CASH') : utrRef;
       job.paidAt = new Date().toISOString();
       job.requiresApproval = Boolean(settings.approvalControlEnabled);
 
