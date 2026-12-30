@@ -1,0 +1,190 @@
+'use strict';
+
+/**
+ * Standalone Shop Print Agent (Zero npm dependencies!)
+ *
+ * Run this script on your Windows shop PC when your server.js web app is hosted online
+ * (Render, Railway, VPS, etc.). It polls for approved print jobs, downloads the cropped
+ * document, and silently prints it to your local Epson/Brother/Windows printers.
+ *
+ * Usage:
+ *   set SERVER_URL=https://your-app.onrender.com
+ *   set AGENT_KEY=your-agent-key-from-admin-panel
+ *   node print-agent.js
+ */
+
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const http = require('http');
+const https = require('https');
+const { execFile } = require('child_process');
+
+const SERVER_URL = (process.env.SERVER_URL || 'http://localhost:3000').replace(/\/+$/, '');
+const AGENT_KEY = (process.env.AGENT_KEY || '').trim();
+const POLL_INTERVAL_MS = Math.max(1500, parseInt(process.env.POLL_INTERVAL_MS || '3000', 10));
+const PRINT_SCRIPT = path.join(__dirname, 'scripts', 'print-windows.ps1');
+const TEMP_DIR = path.join(os.tmpdir(), 'autoprint-agent');
+
+fs.mkdirSync(TEMP_DIR, { recursive: true });
+
+if (!AGENT_KEY) {
+  console.error('ERROR: Please set AGENT_KEY environment variable (copy it from Admin Panel -> Settings).');
+  process.exit(1);
+}
+
+function request(method, urlStr, body = null, isBinary = false) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(urlStr);
+    const client = parsed.protocol === 'https:' ? https : http;
+    const payload = body ? JSON.stringify(body) : null;
+    const headers = {
+      'X-Agent-Key': AGENT_KEY
+    };
+    if (payload) {
+      headers['Content-Type'] = 'application/json';
+      headers['Content-Length'] = Buffer.byteLength(payload);
+    }
+
+    const req = client.request(
+      {
+        method,
+        hostname: parsed.hostname,
+        port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+        path: parsed.pathname + parsed.search,
+        headers,
+        timeout: 30000
+      },
+      res => {
+        const chunks = [];
+        res.on('data', c => chunks.push(c));
+        res.on('end', () => {
+          const buf = Buffer.concat(chunks);
+          if (isBinary) {
+            if (res.statusCode >= 400) return reject(new Error(`HTTP ${res.statusCode}: ${buf.toString()}`));
+            return resolve(buf);
+          }
+          try {
+            const json = JSON.parse(buf.toString('utf8') || '{}');
+            if (res.statusCode >= 400) {
+              return reject(new Error(json.error || `HTTP ${res.statusCode}`));
+            }
+            resolve(json);
+          } catch (err) {
+            reject(new Error(`Invalid response (${res.statusCode}): ${err.message}`));
+          }
+        });
+      }
+    );
+    req.on('error', reject);
+    req.on('timeout', () => {
+      req.destroy(new Error('Request timed out'));
+    });
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+function runPowerShell(args, timeoutMs = 60000) {
+  return new Promise((resolve, reject) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', PRINT_SCRIPT, ...args],
+      { timeout: timeoutMs, windowsHide: true },
+      (error, stdout, stderr) => {
+        const text = String(stdout || '').trim();
+        let parsed = null;
+        try { parsed = text ? JSON.parse(text) : null; } catch (_) {}
+        if (error) {
+          return reject(new Error((parsed && parsed.error) || stderr.trim() || error.message));
+        }
+        resolve(parsed || { ok: true });
+      }
+    );
+  });
+}
+
+async function syncPrinters() {
+  try {
+    const res = await runPowerShell(['-Action', 'list'], 60000);
+    if (res && Array.isArray(res.printers) && res.printers.length > 0) {
+      await request('POST', `${SERVER_URL}/api/agent/printers`, { printers: res.printers });
+      console.log(`[Agent] Synced ${res.printers.length} local printer(s) with server.`);
+    }
+  } catch (err) {
+    console.warn('[Agent] Printer sync failed:', err.message);
+  }
+}
+
+async function processJob(job) {
+  console.log(`[Agent] Printing job ${job.jobNumber} -> ${job.printer} (${job.copies} copies, ${job.colorMode})`);
+  const tempFiles = [];
+  try {
+    for (const page of job.pages || []) {
+      const fileUrl = `${SERVER_URL}${page.previewUrl}`;
+      const data = await request('GET', fileUrl, null, true);
+      const ext = path.extname(page.name || '').toLowerCase() || (page.type === 'pdf' ? '.pdf' : '.jpg');
+      const tmpPath = path.join(TEMP_DIR, `${job.id}_${page.id}${ext}`);
+      fs.writeFileSync(tmpPath, data);
+      tempFiles.push(tmpPath);
+
+      const res = await runPowerShell([
+        '-Action', 'print',
+        '-FilePath', tmpPath,
+        '-PrinterName', job.printer,
+        '-Copies', String(job.copies),
+        '-ColorMode', job.colorMode === 'color' ? 'color' : 'bw'
+      ]);
+      if (!res || !res.ok) {
+        throw new Error((res && res.error) || `Failed to print ${page.name}`);
+      }
+    }
+
+    await request('POST', `${SERVER_URL}/api/agent/jobs/${job.id}/report`, {
+      ok: true,
+      message: `Printed on "${job.printer}" (${job.copies} ${job.copies === 1 ? 'copy' : 'copies'}, ${job.colorMode === 'color' ? 'Color' : 'B&W'}).`
+    });
+    console.log(`[Agent] Job ${job.jobNumber} printed successfully.`);
+  } catch (err) {
+    console.error(`[Agent] Job ${job.jobNumber} failed:`, err.message);
+    try {
+      await request('POST', `${SERVER_URL}/api/agent/jobs/${job.id}/report`, {
+        ok: false,
+        error: err.message
+      });
+    } catch (_) {}
+  } finally {
+    for (const fp of tempFiles) {
+      try { fs.unlinkSync(fp); } catch (_) {}
+    }
+  }
+}
+
+let busy = false;
+async function pollLoop() {
+  if (busy) return;
+  busy = true;
+  try {
+    const res = await request('GET', `${SERVER_URL}/api/agent/next`);
+    if (res && res.job) {
+      await processJob(res.job);
+    }
+  } catch (err) {
+    console.warn(`[Agent] Poll warning: ${err.message}`);
+  } finally {
+    busy = false;
+  }
+}
+
+async function main() {
+  console.log('===============================================');
+  console.log('  QuickPrint Windows Print Agent Started');
+  console.log(`  Server: ${SERVER_URL}`);
+  console.log(`  Poll  : every ${POLL_INTERVAL_MS}ms`);
+  console.log('===============================================');
+  await syncPrinters();
+  setInterval(pollLoop, POLL_INTERVAL_MS);
+  setInterval(syncPrinters, 5 * 60 * 1000);
+}
+
+main();

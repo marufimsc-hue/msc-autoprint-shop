@@ -1,0 +1,14 @@
+{
+  "name": "self-service-auto-print",
+  "version": "1.0.0",
+  "description": "Self-service QR auto-print web application for Xerox/Print shops with cropping, rotation, UPI QR payment, live admin approval control, and Windows silent printing.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "agent": "node print-agent.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "license": "MIT"
+}

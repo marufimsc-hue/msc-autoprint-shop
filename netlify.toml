@@ -1,0 +1,28 @@
+[build]
+  publish = "public"
+  command = "echo No build step required"
+
+[[redirects]]
+  from = "/admin"
+  to = "/admin.html"
+  status = 200
+
+[[redirects]]
+  from = "/qr"
+  to = "/qr.html"
+  status = 200
+
+[[redirects]]
+  from = "/upload"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/*.html"
+  [headers.values]
+    Cache-Control = "no-store"
+
+[[headers]]
+  for = "/js/config.js"
+  [headers.values]
+    Cache-Control = "no-store"

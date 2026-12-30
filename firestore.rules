@@ -1,0 +1,17 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // RECOMMENDED PRODUCTION RULES (when using Firebase Service Account on server.js):
+    // Your Node.js server uses Admin/Service Account credentials which bypass client rules,
+    // keeping ALL customer print jobs, shop rates, UPI ID, and Admin settings private and secure!
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // NOTE: If you temporarily test WITHOUT a Service Account (using Web API Key mode in
+    // server.js), Firestore requires client rules to allow access — never leave open rules
+    // running until 2050 in production! Switch to a Service Account (data/firebase-service-account.json)
+    // and deploy the locked-down rule above as soon as possible.
+  }
+}
