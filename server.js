@@ -1191,12 +1191,14 @@ async function handleApi(req, res, urlObj) {
       }
 
       const utrRef = String(body.utrRef || '').trim().slice(0, 64);
-      if (methodType === 'upi' && settings.requireUtrForUpi && utrRef.length < 6) {
-        return sendError(res, 400, 'Please enter a valid UPI Transaction / UTR Reference number');
+      const isCashRef = methodType === 'upi' && /^(cash|کیس|کیش)$/i.test(utrRef);
+
+      if (methodType === 'upi' && settings.requireUtrForUpi && !isCashRef && utrRef.length < 6) {
+        return sendError(res, 400, 'Please enter a valid UPI UTR number or type "Cash"');
       }
 
-      job.paymentMethod = methodType;
-      job.utrRef = utrRef;
+      job.paymentMethod = isCashRef ? 'cash' : methodType;
+      job.utrRef = isCashRef ? 'CASH' : utrRef;
       job.paidAt = new Date().toISOString();
       job.requiresApproval = Boolean(settings.approvalControlEnabled);
 
@@ -1213,20 +1215,22 @@ async function handleApi(req, res, urlObj) {
           // Auto-print immediately!
           dispatchJobPrint(job);
         }
+      } else if (isCashRef) {
+        // Cash payment flow — always waits for Admin approval to prevent unpaid prints
+        job.paymentStatus = 'pending_verification';
+        job.status = 'awaiting_approval';
+        job.printMessage = 'Cash payment submitted. Please pay at the counter — Admin will click Allow & Print.';
+        saveJobs();
+        broadcastJob(job);
       } else {
-        // Real UPI QR flow
+        // Real UPI QR flow — always waits for Admin verification & approval
         job.paymentStatus = 'pending_verification';
         if (settings.approvalControlEnabled) {
           job.status = 'awaiting_approval';
           job.printMessage = 'UPI payment submitted. Waiting for Admin verification & print approval.';
         } else {
-          // If Approval Control is OFF, keep safe: mark paid-submitted for quick verify OR auto-print?
-          // For shop owners explicitly turning control OFF, auto-print immediately only if UTR provided or admin disabled control intentionally.
           job.status = 'awaiting_payment_verify';
           job.printMessage = 'UPI payment submitted. Waiting for quick shop confirmation before printing.';
-          if (!settings.requireUtrForUpi) {
-            // Even smoother: show clearly in admin queue with one-click Allow & Print
-          }
         }
         saveJobs();
         broadcastJob(job);

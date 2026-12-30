@@ -168,14 +168,26 @@
 
       <!-- Real UPI QR Section -->
       <div id="upiSection" class="pay-qr-box hidden">
-        <div style="font-weight:800;font-size:0.95rem;margin-bottom:10px;">Scan with PhonePe, GPay, Paytm or any UPI App</div>
+        <div style="font-weight:800;font-size:0.95rem;margin-bottom:6px;">Scan QR with PhonePe, GPay, Paytm or any UPI App</div>
+        <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:10px;">
+          Same phone? Tap <strong>Save QR Image</strong>, then open PhonePe/GPay → <strong>Scan from Gallery</strong>.
+        </div>
         <div class="qr-frame" id="upiQrFrame"></div>
         <div class="upi-pill" id="upiIdPill">UPI: -</div>
-        <a href="#" id="upiDeepLink" class="btn btn-primary" style="margin-top:14px;">Open UPI App to Pay</a>
+
+        <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px;">
+          <button type="button" class="btn btn-primary btn-sm" id="btnSaveQr">Save QR Image</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btnCopyUpiId">Copy UPI ID</button>
+        </div>
+
+        <a href="#" id="upiDeepLink" class="btn btn-outline btn-sm" style="margin-top:8px;">Open UPI App Directly</a>
 
         <div class="field" style="width:100%;max-width:340px;margin:16px auto 0;text-align:left;">
-          <label for="utrInput" id="utrLabel">UPI Transaction / UTR Reference (Optional)</label>
-          <input type="text" id="utrInput" class="input" maxlength="64" placeholder="Enter last digits or 12-digit UTR" />
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+            <label for="utrInput" id="utrLabel" style="margin:0;">UTR / Reference (or type Cash)</label>
+            <button type="button" class="chip" id="btnFillCash" style="padding:3px 10px;font-size:0.74rem;font-weight:800;">💵 Cash</button>
+          </div>
+          <input type="text" id="utrInput" class="input" maxlength="64" placeholder='Enter 12-digit UTR or type "Cash"' />
         </div>
 
         <button type="button" class="btn btn-success btn-block" id="btnConfirmUpiPaid" style="max-width:340px;margin-top:12px;">

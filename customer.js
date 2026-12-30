@@ -11,7 +11,8 @@
     editingPageId: null,
     cropper: null,
     sse: null,
-    pollTimer: null
+    pollTimer: null,
+    currentUpiUrl: ''
   };
 
   // Shortcuts
@@ -490,13 +491,14 @@
       const am = Number(j.totalAmount).toFixed(2);
       const tn = encodeURIComponent(`Print ${j.jobNumber}`);
       const upiUrl = `upi://pay?pa=${pa}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
+      state.currentUpiUrl = upiUrl;
 
       $('upiDeepLink').href = upiUrl;
       $('upiIdPill').textContent = `UPI ID: ${cfg.upiId.trim()}`;
       $('utrLabel').textContent = cfg.requireUtrForUpi
-        ? 'UPI Transaction / UTR Reference (Required)'
-        : 'UPI Transaction / UTR Reference (Optional)';
-      window.OfflineQR.renderToElement($('upiQrFrame'), upiUrl, 210);
+        ? 'UTR / Reference (Required — or type Cash)'
+        : 'UTR / Reference (Optional — or type Cash)';
+      window.OfflineQR.renderToElement($('upiQrFrame'), upiUrl, 220);
     } else if (ppEnabled) {
       $('upiSection').classList.add('hidden');
       $('upiMissingNotice').classList.add('hidden');
@@ -577,6 +579,58 @@
     } catch (err) {
       showError('Payment check error: ' + err.message);
       return false;
+    }
+  }
+
+  function downloadUpiQrImage() {
+    if (!state.currentUpiUrl || !state.job || !state.config) {
+      return showToast('QR code is not ready yet.');
+    }
+    const qrCanvas = document.createElement('canvas');
+    window.OfflineQR.renderToCanvas(qrCanvas, state.currentUpiUrl, 420, 4);
+
+    const pad = 28;
+    const headerH = 56;
+    const footerH = 68;
+    const out = document.createElement('canvas');
+    out.width = qrCanvas.width + pad * 2;
+    out.height = qrCanvas.height + headerH + footerH;
+    const ctx = out.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, out.width, out.height);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 20px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(state.config.shopName || 'Auto Print', out.width / 2, 34);
+
+    ctx.drawImage(qrCanvas, pad, headerH);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 22px sans-serif';
+    ctx.fillText(`Pay ${fmtMoney(state.job.totalAmount)}  •  ${state.job.jobNumber}`, out.width / 2, headerH + qrCanvas.height + 28);
+    ctx.fillStyle = '#475569';
+    ctx.font = '15px sans-serif';
+    ctx.fillText(`UPI: ${state.config.upiId || ''}`, out.width / 2, headerH + qrCanvas.height + 54);
+
+    const link = document.createElement('a');
+    link.download = `QR-${state.job.jobNumber}.png`;
+    link.href = out.toDataURL('image/png');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast('QR saved! Open PhonePe/GPay → Scan from Gallery.');
+  }
+
+  function copyUpiId() {
+    const upi = (state.config && state.config.upiId || '').trim();
+    if (!upi) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(upi).then(() => showToast('UPI ID copied: ' + upi)).catch(() => {
+        showToast('UPI ID: ' + upi);
+      });
+    } else {
+      showToast('UPI ID: ' + upi);
     }
   }
 
@@ -789,6 +843,14 @@
     });
     $('copiesInput').addEventListener('input', updatePricingUI);
 
+    if ($('btnSaveQr')) $('btnSaveQr').addEventListener('click', downloadUpiQrImage);
+    if ($('btnCopyUpiId')) $('btnCopyUpiId').addEventListener('click', copyUpiId);
+    if ($('btnFillCash')) {
+      $('btnFillCash').addEventListener('click', () => {
+        $('utrInput').value = 'Cash';
+        showToast('Cash selected — tap "I Have Paid" & wait for Admin approval.');
+      });
+    }
     if ($('btnPhonePePay')) {
       $('btnPhonePePay').addEventListener('click', startPhonePePayment);
     }
