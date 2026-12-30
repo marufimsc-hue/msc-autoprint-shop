@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>Self-Service Auto Print</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="6 9 6 2 18 2 18 9"></polyline>
+            <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+            <rect x="6" y="14" width="12" height="8"></rect>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title" id="shopName">QuickPrint Xerox & Digital</div>
+          <div class="brand-sub" id="shopTagline">Scan • Upload • Crop • Pay • Auto Print</div>
+        </div>
+      </div>
+      <a href="/admin" class="btn btn-outline btn-sm" title="Admin Panel">Admin</a>
+    </header>
+
+    <!-- 4-Step Progress -->
+    <nav class="stepper" aria-label="Print steps">
+      <div class="step-pill active" id="pill-1"><span class="step-num">1</span><span class="step-label">Upload</span></div>
+      <div class="step-pill" id="pill-2"><span class="step-num">2</span><span class="step-label">Print Setup</span></div>
+      <div class="step-pill" id="pill-3"><span class="step-num">3</span><span class="step-label">Payment</span></div>
+      <div class="step-pill" id="pill-4"><span class="step-num">4</span><span class="step-label">Status</span></div>
+    </nav>
+
+    <div id="globalNotice" class="notice notice-danger hidden"></div>
+
+    <!-- STEP 1: Upload, Crop, Rotate, Remove -->
+    <section id="step-1" class="card">
+      <h1 class="card-title">Upload Your Document</h1>
+      <p class="card-desc">Upload photos (JPG, PNG, WebP) or PDF files. You can crop extra edges, rotate orientation, or remove any file before printing.</p>
+
+      <div class="dropzone" id="dropzone">
+        <div class="dropzone-icon" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="17 8 12 3 7 8"></polyline>
+            <line x1="12" y1="3" x2="12" y2="15"></line>
+          </svg>
+        </div>
+        <div style="font-weight:800;font-size:1rem;">Tap below or drag &amp; drop files</div>
+        <div style="font-size:0.82rem;color:var(--text-muted);margin-top:4px;">Max 25 MB per file • Multiple pages supported</div>
+        <div class="dropzone-actions">
+          <button type="button" class="btn btn-primary" id="btnPickFiles">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+            Choose File / Gallery
+          </button>
+          <button type="button" class="btn btn-outline" id="btnTakePhoto">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+            Take Photo
+          </button>
+        </div>
+        <input type="file" id="fileInput" accept="image/jpeg,image/png,image/webp,application/pdf" multiple class="hidden" />
+        <input type="file" id="cameraInput" accept="image/*" capture="environment" class="hidden" />
+      </div>
+
+      <div id="uploadProgress" class="notice notice-info hidden" style="margin-top:12px;">Uploading document...</div>
+
+      <div id="fileList" class="file-list"></div>
+
+      <div class="btn-row">
+        <button type="button" class="btn btn-primary btn-grow" id="btnToStep2" disabled>
+          Continue to Print Settings →
+        </button>
+      </div>
+    </section>
+
+    <!-- STEP 2: Print Settings -->
+    <section id="step-2" class="card hidden">
+      <h1 class="card-title">Print Settings</h1>
+      <p class="card-desc">Choose your printer, color mode, and number of copies. Price updates automatically.</p>
+
+      <div class="field">
+        <label for="printerSelect">Select Printer</label>
+        <select id="printerSelect" class="select"></select>
+        <div class="field-hint" id="printerHint">Pre-selected with the shop's default printer.</div>
+      </div>
+
+      <div class="field">
+        <label>Color Mode</label>
+        <div class="mode-grid">
+          <div class="mode-card selected" id="modeBW" data-mode="bw" role="button" tabindex="0">
+            <div class="mode-swatch swatch-bw"></div>
+            <div class="mode-name">Black &amp; White</div>
+            <div class="mode-price" id="priceBWLabel">₹5 / page</div>
+          </div>
+          <div class="mode-card" id="modeColor" data-mode="color" role="button" tabindex="0">
+            <div class="mode-swatch swatch-color"></div>
+            <div class="mode-name">Color Print</div>
+            <div class="mode-price" id="priceColorLabel">₹10 / page</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="copiesInput">Number of Copies</label>
+        <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+          <div class="copies-control">
+            <button type="button" class="copies-btn" id="copiesMinus" aria-label="Decrease copies">−</button>
+            <input type="number" id="copiesInput" class="copies-input" value="1" min="1" max="100" />
+            <button type="button" class="copies-btn" id="copiesPlus" aria-label="Increase copies">+</button>
+          </div>
+          <span class="field-hint" id="copiesHint" style="margin:0;">Max 100 copies per order</span>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="customerNote">Note for Shop (Optional)</label>
+        <input type="text" id="customerNote" class="input" maxlength="200" placeholder="e.g., Your name or special instruction" />
+      </div>
+
+      <div class="summary-box">
+        <div class="summary-row"><span>Total Pages</span><strong id="sumPages">1</strong></div>
+        <div class="summary-row"><span>Copies</span><strong id="sumCopies">1</strong></div>
+        <div class="summary-row"><span>Print Type</span><strong id="sumMode">Black &amp; White</strong></div>
+        <div class="summary-row"><span>Rate</span><strong id="sumRate">₹5 / page</strong></div>
+        <div class="summary-row summary-total"><span>Total Amount</span><strong id="sumTotal">₹5</strong></div>
+      </div>
+
+      <div class="btn-row">
+        <button type="button" class="btn btn-outline" id="btnBackTo1">← Back</button>
+        <button type="button" class="btn btn-primary btn-grow" id="btnToStep3">Proceed to Payment →</button>
+      </div>
+    </section>
+
+    <!-- STEP 3: Payment -->
+    <section id="step-3" class="card hidden">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <h1 class="card-title" style="margin:0;">Complete Payment</h1>
+        <span class="badge badge-blue" id="payJobNumber">PRT-1001</span>
+      </div>
+      <p class="card-desc" style="margin-top:4px;">Pay the amount below to start printing your document.</p>
+
+      <div id="controlModeNotice" class="notice notice-info"></div>
+
+      <div class="summary-box" style="margin-top:0;">
+        <div class="summary-row"><span>Printer</span><strong id="payPrinter">-</strong></div>
+        <div class="summary-row"><span>Mode / Pages / Copies</span><strong id="payDetails">-</strong></div>
+        <div class="summary-row summary-total"><span>Amount to Pay</span><strong id="payTotal">₹5</strong></div>
+      </div>
+
+      <!-- PhonePe Business Automatic Payment Section -->
+      <div id="phonepeSection" class="pay-qr-box hidden" style="border-color:#6d28d9;background:#f5f3ff;">
+        <div style="font-weight:900;font-size:1rem;color:#5b21b6;margin-bottom:6px;">
+          Pay via PhonePe Business (Auto-Verify &amp; Print)
+        </div>
+        <div style="font-size:0.84rem;color:#4c1d95;margin-bottom:14px;">
+          Scan QR or pay with PhonePe / GPay / Paytm. As soon as payment succeeds, your document prints automatically!
+        </div>
+        <button type="button" class="btn btn-block" id="btnPhonePePay" style="max-width:340px;margin:0 auto;background:#5f259f;color:#fff;font-size:1rem;padding:13px 20px;">
+          Pay <span id="phonepePayAmount">₹5</span> with PhonePe / UPI
+        </button>
+        <div style="font-size:0.76rem;color:#6d28d9;margin-top:10px;" id="phonepeModeHint">
+          Instant bank verification • No manual UTR needed
+        </div>
+      </div>
+
+      <!-- Real UPI QR Section -->
+      <div id="upiSection" class="pay-qr-box hidden">
+        <div style="font-weight:800;font-size:0.95rem;margin-bottom:10px;">Scan with PhonePe, GPay, Paytm or any UPI App</div>
+        <div class="qr-frame" id="upiQrFrame"></div>
+        <div class="upi-pill" id="upiIdPill">UPI: -</div>
+        <a href="#" id="upiDeepLink" class="btn btn-primary" style="margin-top:14px;">Open UPI App to Pay</a>
+
+        <div class="field" style="width:100%;max-width:340px;margin:16px auto 0;text-align:left;">
+          <label for="utrInput" id="utrLabel">UPI Transaction / UTR Reference (Optional)</label>
+          <input type="text" id="utrInput" class="input" maxlength="64" placeholder="Enter last digits or 12-digit UTR" />
+        </div>
+
+        <button type="button" class="btn btn-success btn-block" id="btnConfirmUpiPaid" style="max-width:340px;margin-top:12px;">
+          I Have Paid — Submit for Print
+        </button>
+      </div>
+
+      <div id="upiMissingNotice" class="notice notice-warning hidden" style="margin-top:14px;">
+        UPI ID has not been configured yet. Shop admin can add it in <strong>Admin Panel → Settings</strong>.
+      </div>
+
+      <!-- Test Mode Section -->
+      <div id="testModeBox" class="test-mode-box hidden">
+        <div style="font-weight:800;font-size:0.9rem;color:#92400e;">Test Mode Enabled</div>
+        <div style="font-size:0.82rem;color:#92400e;margin:4px 0 10px;">Simulate an instant successful payment to test the auto-print and admin approval workflow.</div>
+        <button type="button" class="btn btn-success btn-block" id="btnTestPay">
+          Simulate Payment &amp; Print (<span id="testPayAmount">₹5</span>)
+        </button>
+      </div>
+
+      <div class="btn-row">
+        <button type="button" class="btn btn-outline" id="btnBackTo2">← Change Print Setup</button>
+      </div>
+    </section>
+
+    <!-- STEP 4: Live Job Status -->
+    <section id="step-4" class="card hidden">
+      <div class="status-hero">
+        <div class="status-circle waiting" id="statusCircle">
+          <div class="spinner" id="statusSpinner"></div>
+          <span id="statusGlyph" class="hidden">✓</span>
+        </div>
+        <div class="badge badge-blue" id="statusJobBadge" style="margin-bottom:10px;">PRT-1001</div>
+        <h1 class="card-title" id="statusTitle" style="font-size:1.35rem;">Processing your order...</h1>
+        <p class="card-desc" id="statusMessage" style="max-width:440px;margin:8px auto 0;"></p>
+      </div>
+
+      <div class="summary-box">
+        <div class="summary-row"><span>Printer</span><strong id="stPrinter">-</strong></div>
+        <div class="summary-row"><span>Print Mode</span><strong id="stMode">-</strong></div>
+        <div class="summary-row"><span>Pages × Copies</span><strong id="stPagesCopies">-</strong></div>
+        <div class="summary-row"><span>Amount</span><strong id="stAmount">-</strong></div>
+        <div class="summary-row"><span>Payment Status</span><strong id="stPayStatus">-</strong></div>
+      </div>
+
+      <div class="btn-row">
+        <button type="button" class="btn btn-primary btn-grow" id="btnNewPrint">Print Another Document</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- Crop & Rotate Modal -->
+  <div id="cropModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="cropModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="cropModalTitle" style="font-size:1.05rem;font-weight:800;">Crop &amp; Rotate Document</h2>
+          <div style="font-size:0.78rem;color:var(--text-muted);">Drag corners to crop extra borders, or rotate to fix orientation.</div>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" id="btnCloseCrop">Cancel</button>
+      </div>
+
+      <div class="crop-stage">
+        <canvas id="cropCanvas"></canvas>
+      </div>
+
+      <div class="crop-toolbar">
+        <div class="chip-group">
+          <button type="button" class="btn btn-outline btn-sm" id="btnRotateLeft">↶ Rotate Left</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btnRotateRight">↷ Rotate Right</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btnResetCrop">Reset</button>
+        </div>
+
+        <div class="chip-group" id="aspectChips">
+          <button type="button" class="chip active" data-aspect="">Free</button>
+          <button type="button" class="chip" data-aspect="0.707">A4</button>
+          <button type="button" class="chip" data-aspect="1.586">ID Card</button>
+          <button type="button" class="chip" data-aspect="0.778">Passport</button>
+        </div>
+      </div>
+
+      <div class="btn-row" style="margin-top:14px;">
+        <button type="button" class="btn btn-outline" id="btnCancelCrop2">Cancel</button>
+        <button type="button" class="btn btn-success btn-grow" id="btnApplyCrop">Apply Crop &amp; Save</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/js/config.js"></script>
+  <script src="/js/qrcode.js"></script>
+  <script src="/js/cropper.js"></script>
+  <script src="/js/customer.js"></script>
+</body>
+</html>

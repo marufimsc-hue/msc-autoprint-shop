@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const os = require('os');
 const { execFile } = require('child_process');
 const firestore = require('./lib/firestore-sync');
+const phonepe = require('./lib/phonepe');
 
 // ---------------------------------------------------------------------------
 // Configuration & Paths
@@ -217,6 +218,16 @@ function getDefaultSettings() {
       apiKey: process.env.FIREBASE_API_KEY || '',
       databaseId: process.env.FIREBASE_DATABASE_ID || '(default)'
     },
+    // PhonePe Business PG v2 (Automatic Online Verification + Auto-Print)
+    phonepe: {
+      enabled: process.env.PHONEPE_ENABLED === 'true',
+      env: process.env.PHONEPE_ENV === 'production' ? 'production' : 'sandbox',
+      clientId: process.env.PHONEPE_CLIENT_ID || '',
+      clientSecret: process.env.PHONEPE_CLIENT_SECRET || '',
+      clientVersion: process.env.PHONEPE_CLIENT_VERSION || '1',
+      webhookUsername: process.env.PHONEPE_WEBHOOK_USERNAME || '',
+      webhookPassword: process.env.PHONEPE_WEBHOOK_PASSWORD || ''
+    },
     updatedAt: new Date().toISOString()
   };
 }
@@ -260,6 +271,7 @@ function loadJobs() {
 let settings = loadSettings();
 let jobs = loadJobs();
 firestore.configure(settings.firebase || {});
+phonepe.configure(settings.phonepe || {});
 
 function saveSettings() {
   settings.updatedAt = new Date().toISOString();
@@ -274,6 +286,41 @@ function saveJobs() {
 function syncJobToCloud(job) {
   if (job) {
     firestore.upsertJob(job).catch(() => {});
+  }
+}
+
+function extractPhonePeUtr(payload) {
+  try {
+    const details = Array.isArray(payload && payload.paymentDetails) ? payload.paymentDetails : [];
+    const first = details[0] || {};
+    const rail = first.rail || {};
+    return String(rail.utr || first.transactionId || payload.transactionId || payload.orderId || '').slice(0, 64);
+  } catch (_) {
+    return '';
+  }
+}
+
+function finalizePhonePePaidJob(job, { orderId = '', utrRef = '' } = {}) {
+  // Idempotent guard: webhook + return poll must never double-print the same job
+  if (job.paymentStatus === 'paid') return;
+
+  job.paymentStatus = 'paid';
+  job.paymentMethod = 'phonepe';
+  job.paidAt = new Date().toISOString();
+  job.requiresApproval = Boolean(settings.approvalControlEnabled);
+  if (orderId) job.phonepeOrderId = orderId;
+  if (utrRef) job.utrRef = utrRef;
+
+  if (settings.approvalControlEnabled) {
+    job.status = 'awaiting_approval';
+    job.printMessage = 'PhonePe payment verified! Waiting for Admin approval to print.';
+    saveJobs();
+    broadcastJob(job);
+  } else {
+    job.printMessage = 'PhonePe payment verified! Sending document to printer automatically...';
+    saveJobs();
+    broadcastJob(job);
+    dispatchJobPrint(job);
   }
 }
 
@@ -333,13 +380,16 @@ function publicSettings(req) {
     upiPayeeName: settings.upiPayeeName || settings.shopName,
     testMode: Boolean(settings.testMode),
     requireUtrForUpi: Boolean(settings.requireUtrForUpi),
+    phonepeEnabled: phonepe.isConfigured(),
+    phonepeEnv: (settings.phonepe && settings.phonepe.env) || 'sandbox',
     approvalControlEnabled: Boolean(settings.approvalControlEnabled),
     printMode: settings.printMode
   };
 }
 
 function adminSettingsView(req) {
-  const { adminPinHash, ...safe } = settings;
+  const { adminPinHash, phonepe: ppRaw, ...safe } = settings;
+  const pp = ppRaw || {};
   return {
     ...safe,
     firebase: {
@@ -349,6 +399,16 @@ function adminSettingsView(req) {
       databaseId: (settings.firebase && settings.firebase.databaseId) || '(default)'
     },
     firebaseStatus: firestore.getStatus(),
+    phonepe: {
+      enabled: Boolean(pp.enabled),
+      env: pp.env === 'production' ? 'production' : 'sandbox',
+      clientId: pp.clientId || '',
+      clientVersion: pp.clientVersion || '1',
+      hasClientSecret: Boolean(pp.clientSecret || process.env.PHONEPE_CLIENT_SECRET),
+      webhookUsername: pp.webhookUsername || '',
+      hasWebhookPassword: Boolean(pp.webhookPassword || process.env.PHONEPE_WEBHOOK_PASSWORD)
+    },
+    phonepeStatus: phonepe.getStatus(),
     baseUrl: getDetectedBaseUrl(req),
     lanIp: getLanIp(),
     port: PORT,
@@ -364,6 +424,7 @@ function sanitizeJobForCustomer(job) {
     status: job.status,
     paymentStatus: job.paymentStatus,
     paymentMethod: job.paymentMethod,
+    phonepeMerchantOrderId: job.phonepeMerchantOrderId || '',
     utrRef: job.utrRef || '',
     printer: job.printer,
     colorMode: job.colorMode,
@@ -751,7 +812,52 @@ async function handleApi(req, res, urlObj) {
 
   // --- Health check ---
   if (method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, uptime: process.uptime(), printMode: settings.printMode });
+    return sendJson(res, 200, { ok: true, uptime: process.uptime(), printMode: settings.printMode, phonepeConfigured: phonepe.isConfigured() });
+  }
+
+  // --- PhonePe PG v2 Webhook (Public, verified via SHA256(username:password)) ---
+  if (method === 'POST' && pathname === '/api/payments/phonepe/webhook') {
+    const verification = phonepe.verifyWebhookAuth(req.headers.authorization || '');
+    if (!verification.configured) {
+      return sendError(res, 503, 'PhonePe webhook credentials not configured on server');
+    }
+    if (!verification.valid) {
+      return sendError(res, 401, 'Invalid PhonePe webhook authorization header');
+    }
+    const body = await readJsonBody(req);
+    const event = String(body.event || '');
+    const payload = body.payload || {};
+    const merchantOrderId = String(payload.merchantOrderId || '').trim();
+    const state = String(payload.state || '').toUpperCase();
+
+    if (merchantOrderId) {
+      const job = jobs.find(j => j.phonepeMerchantOrderId === merchantOrderId);
+      if (job) {
+        if (state === 'COMPLETED' || event === 'checkout.order.completed') {
+          const expectedPaisa = Math.round(Number(job.totalAmount) * 100);
+          const paidPaisa = Number(payload.amount || expectedPaisa);
+          if (paidPaisa >= expectedPaisa) {
+            const utr = extractPhonePeUtr(payload);
+            finalizePhonePePaidJob(job, {
+              orderId: payload.orderId || job.phonepeOrderId || '',
+              utrRef: utr
+            });
+          } else {
+            job.printMessage = `Payment amount mismatch (expected ₹${job.totalAmount}). Contact counter.`;
+            saveJobs();
+            broadcastJob(job);
+          }
+        } else if (state === 'FAILED' || event === 'checkout.order.failed') {
+          if (job.paymentStatus !== 'paid') {
+            job.paymentStatus = 'failed';
+            job.printMessage = 'PhonePe payment failed or was cancelled. Please try again.';
+            saveJobs();
+            broadcastJob(job);
+          }
+        }
+      }
+    }
+    return sendJson(res, 200, { ok: true });
   }
 
   // --- Create a draft print job ---
@@ -993,6 +1099,80 @@ async function handleApi(req, res, urlObj) {
       job.requiresApproval = Boolean(settings.approvalControlEnabled);
       saveJobs();
       return sendJson(res, 200, { ok: true, job: sanitizeJobForCustomer(job) });
+    }
+
+    // POST /api/jobs/:id/phonepe/create (Create PhonePe PG v2 checkout order)
+    if (method === 'POST' && sub === 'phonepe/create') {
+      if (!phonepe.isConfigured()) {
+        return sendError(res, 400, 'PhonePe Business Payment Gateway is not enabled yet.');
+      }
+      if (job.status !== 'awaiting_payment') {
+        return sendError(res, 400, `Job cannot be paid in status: ${job.status}`);
+      }
+      if (!job.pages.length) {
+        return sendError(res, 400, 'No documents attached to this job');
+      }
+      const body = await readJsonBody(req).catch(() => ({}));
+      const originBase = String(body.returnBaseUrl || '').trim().replace(/\/+$/, '');
+      const safeBase = /^https?:\/\//i.test(originBase) ? originBase : getDetectedBaseUrl(req);
+      const merchantOrderId = `${job.jobNumber.replace(/[^A-Za-z0-9]/g, '')}_${crypto.randomBytes(4).toString('hex')}`.slice(0, 38);
+      const redirectUrl = `${safeBase}/?jobId=${encodeURIComponent(job.id)}&t=${encodeURIComponent(job.accessToken)}&pp=1`;
+
+      const order = await phonepe.createPayment({
+        merchantOrderId,
+        amountRupees: job.totalAmount,
+        redirectUrl,
+        expireAfterSeconds: 900,
+        metaInfo: {
+          udf1: job.jobNumber,
+          udf2: job.id
+        }
+      });
+
+      job.paymentMethod = 'phonepe';
+      job.paymentStatus = 'pending_phonepe';
+      job.phonepeMerchantOrderId = merchantOrderId;
+      job.phonepeOrderId = order.orderId || '';
+      job.printMessage = 'Waiting for PhonePe payment completion...';
+      saveJobs();
+      broadcastJob(job);
+
+      return sendJson(res, 200, {
+        ok: true,
+        merchantOrderId,
+        orderId: order.orderId,
+        redirectUrl: order.redirectUrl,
+        expireAt: order.expireAt
+      });
+    }
+
+    // POST /api/jobs/:id/phonepe/verify (Server-side status check & auto-print)
+    if (method === 'POST' && sub === 'phonepe/verify') {
+      if (!job.phonepeMerchantOrderId) {
+        return sendError(res, 400, 'No PhonePe payment order found for this job');
+      }
+      if (job.paymentStatus === 'paid') {
+        return sendJson(res, 200, { ok: true, state: 'COMPLETED', job: sanitizeJobForCustomer(job) });
+      }
+      const statusData = await phonepe.getOrderStatus(job.phonepeMerchantOrderId, true);
+      const state = String(statusData.state || '').toUpperCase();
+      if (state === 'COMPLETED') {
+        const expectedPaisa = Math.round(Number(job.totalAmount) * 100);
+        const paidPaisa = Number(statusData.amount || expectedPaisa);
+        if (paidPaisa < expectedPaisa) {
+          return sendError(res, 400, 'Paid amount is less than the print total.');
+        }
+        finalizePhonePePaidJob(job, {
+          orderId: statusData.orderId || job.phonepeOrderId || '',
+          utrRef: extractPhonePeUtr(statusData)
+        });
+      } else if (state === 'FAILED') {
+        job.paymentStatus = 'failed';
+        job.printMessage = 'PhonePe payment failed or expired. Please try again.';
+        saveJobs();
+        broadcastJob(job);
+      }
+      return sendJson(res, 200, { ok: true, state, job: sanitizeJobForCustomer(job) });
     }
 
     // POST /api/jobs/:id/pay (Test Mode instant pay OR UPI QR "I Have Paid")
@@ -1249,6 +1429,27 @@ async function handleApi(req, res, urlObj) {
         firestore.configure(settings.firebase);
       }
 
+      if (body.phonepe && typeof body.phonepe === 'object') {
+        const curPp = settings.phonepe || {};
+        const nextPp = {
+          enabled: body.phonepe.enabled !== undefined ? Boolean(body.phonepe.enabled) : Boolean(curPp.enabled),
+          env: body.phonepe.env === 'production' ? 'production' : (body.phonepe.env === 'sandbox' ? 'sandbox' : (curPp.env || 'sandbox')),
+          clientId: body.phonepe.clientId !== undefined ? str(body.phonepe.clientId, 160) : (curPp.clientId || ''),
+          clientVersion: body.phonepe.clientVersion !== undefined ? (str(body.phonepe.clientVersion, 20) || '1') : (curPp.clientVersion || '1'),
+          clientSecret: curPp.clientSecret || '',
+          webhookUsername: body.phonepe.webhookUsername !== undefined ? str(body.phonepe.webhookUsername, 120) : (curPp.webhookUsername || ''),
+          webhookPassword: curPp.webhookPassword || ''
+        };
+        if (body.phonepe.clientSecret && String(body.phonepe.clientSecret).trim()) {
+          nextPp.clientSecret = str(body.phonepe.clientSecret, 256);
+        }
+        if (body.phonepe.webhookPassword && String(body.phonepe.webhookPassword).trim()) {
+          nextPp.webhookPassword = str(body.phonepe.webhookPassword, 256);
+        }
+        settings.phonepe = nextPp;
+        phonepe.configure(settings.phonepe);
+      }
+
       if (body.newPin && String(body.newPin).trim().length >= 4) {
         settings.adminPinHash = hashPin(String(body.newPin).trim());
       }
@@ -1256,6 +1457,15 @@ async function handleApi(req, res, urlObj) {
       saveSettings();
       broadcastSettings();
       return sendJson(res, 200, { ok: true, settings: adminSettingsView(req) });
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/phonepe/test') {
+      try {
+        const result = await phonepe.testAuth();
+        return sendJson(res, 200, { ok: true, result, phonepeStatus: phonepe.getStatus() });
+      } catch (err) {
+        return sendError(res, 400, err.message);
+      }
     }
 
     if (method === 'POST' && pathname === '/api/admin/firebase/test') {
@@ -1439,6 +1649,7 @@ function startup() {
     console.log(`  Local Admin     : http://localhost:${PORT}/admin`);
     console.log(`  Print Mode      : ${settings.printMode}`);
     console.log(`  Control Toggle  : ${settings.approvalControlEnabled ? 'ON (Manual Approval)' : 'OFF (Auto-Print)'}`);
+    console.log(`  PhonePe PG v2   : ${phonepe.isConfigured() ? `ON (${phonepe.getStatus().env})` : 'OFF (not configured)'}`);
     console.log(`  Firebase Sync   : ${firestore.isConfigured() ? `ON (${firestore.getStatus().projectId} / ${firestore.getStatus().authMode})` : 'OFF (local JSON only)'}`);
     console.log(`  Default PIN     : 1234 (change it in Admin Settings)`);
     console.log('=====================================================');
@@ -1450,13 +1661,21 @@ function startup() {
             const localFb = settings.firebase;
             const localPin = settings.adminPinHash;
             const localAgent = settings.agentKey;
+            const localPhonePe = settings.phonepe;
             settings = {
               ...settings,
               ...remote,
               firebase: localFb,
+              phonepe: {
+                ...(localPhonePe || {}),
+                ...(remote.phonepe || {}),
+                clientSecret: (remote.phonepe && remote.phonepe.clientSecret) || (localPhonePe && localPhonePe.clientSecret) || '',
+                webhookPassword: (remote.phonepe && remote.phonepe.webhookPassword) || (localPhonePe && localPhonePe.webhookPassword) || ''
+              },
               adminPinHash: remote.adminPinHash || localPin,
               agentKey: remote.agentKey || localAgent
             };
+            phonepe.configure(settings.phonepe || {});
             writeJsonAtomic(SETTINGS_FILE, settings);
             console.log('  [Firestore] Pulled newer shop settings from cloud.');
           }

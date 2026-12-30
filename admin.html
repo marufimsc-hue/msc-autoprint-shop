@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Panel — Auto Print System</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <!-- LOGIN VIEW -->
+  <div id="loginView" class="app-shell" style="max-width:420px;padding-top:60px;">
+    <div class="card" style="text-align:center;">
+      <div class="brand-icon" style="margin:0 auto 14px;width:54px;height:54px;">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+        </svg>
+      </div>
+      <h1 class="card-title" style="font-size:1.3rem;">Shop Admin Login</h1>
+      <p class="card-desc">Enter your Admin PIN to manage print approvals, rates, printers, and default settings.</p>
+
+      <div id="loginError" class="notice notice-danger hidden" style="text-align:left;"></div>
+
+      <form id="loginForm" style="text-align:left;">
+        <div class="field">
+          <label for="pinInput">Admin PIN</label>
+          <input type="password" id="pinInput" class="input" placeholder="Default: 1234" autocomplete="current-password" required />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block" id="btnLogin">Unlock Admin Panel</button>
+      </form>
+
+      <div style="margin-top:16px;font-size:0.82rem;color:var(--text-muted);">
+        <a href="/" style="color:var(--primary);font-weight:700;text-decoration:none;">← Back to Customer Upload Page</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- DASHBOARD VIEW -->
+  <div id="dashboardView" class="admin-shell hidden">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <polyline points="6 9 6 2 18 2 18 9"></polyline>
+            <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+            <rect x="6" y="14" width="12" height="8"></rect>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title" id="adminShopTitle">Admin Panel</div>
+          <div class="brand-sub" id="adminConnectionState">Live queue connected</div>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <a href="/qr" target="_blank" class="btn btn-outline btn-sm">QR Poster</a>
+        <a href="/" target="_blank" class="btn btn-outline btn-sm">Customer View</a>
+        <button type="button" class="btn btn-soft-danger btn-sm" id="btnLogout">Logout</button>
+      </div>
+    </header>
+
+    <!-- MASTER PRINT CONTROL ON/OFF SWITCH (Requirements 8 & 9) -->
+    <div id="masterControlBar" class="master-control-bar control-on">
+      <div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span style="font-size:1.05rem;font-weight:900;">Print Approval Control</span>
+          <span class="badge badge-amber" id="controlBadge">ON — Manual Approval</span>
+        </div>
+        <div style="font-size:0.86rem;color:var(--text-muted);margin-top:3px;" id="controlDesc">
+          Paid jobs wait in your queue until you click <strong>Allow &amp; Print</strong> or <strong>Deny</strong>.
+        </div>
+      </div>
+      <label class="switch-wrap" aria-label="Toggle Manual Print Approval Control">
+        <span id="controlSwitchText" style="min-width:34px;text-align:right;">ON</span>
+        <span class="switch">
+          <input type="checkbox" id="masterControlToggle" checked />
+          <span class="slider"></span>
+        </span>
+      </label>
+    </div>
+
+    <!-- Stats Row -->
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-label">Pending Approval</div>
+        <div class="stat-val" id="statPending" style="color:var(--warning);">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Orders Today</div>
+        <div class="stat-val" id="statToday">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Printed Today</div>
+        <div class="stat-val" id="statPrinted" style="color:var(--success);">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Revenue Today</div>
+        <div class="stat-val" id="statRevenue" style="color:var(--primary-dark);">₹0</div>
+      </div>
+    </div>
+
+    <!-- Tabs -->
+    <div class="tabs">
+      <button type="button" class="tab-btn active" data-tab="queue">Print Queue</button>
+      <button type="button" class="tab-btn" data-tab="rates">Rates &amp; Shop Info</button>
+      <button type="button" class="tab-btn" data-tab="printers">Printers</button>
+      <button type="button" class="tab-btn" data-tab="payment">Payment &amp; Control</button>
+      <button type="button" class="tab-btn" data-tab="firebase">Firebase</button>
+      <button type="button" class="tab-btn" data-tab="qr">Shop QR Code</button>
+    </div>
+
+    <div id="adminNotice" class="notice notice-danger hidden"></div>
+
+    <!-- TAB 1: PRINT QUEUE -->
+    <section id="tab-queue" class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
+        <div>
+          <h2 class="card-title" style="margin:0;">Print Jobs Queue</h2>
+          <div style="font-size:0.84rem;color:var(--text-muted);">Allow, deny, preview, or reprint incoming customer jobs in real time.</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <div class="chip-group" id="queueFilters">
+            <button type="button" class="chip active" data-filter="all">All</button>
+            <button type="button" class="chip" data-filter="pending">Needs Action</button>
+            <button type="button" class="chip" data-filter="printed">Printed</button>
+            <button type="button" class="chip" data-filter="failed">Denied / Failed</button>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" id="btnRefreshJobs">Refresh</button>
+        </div>
+      </div>
+
+      <div id="jobsList"></div>
+      <div id="jobsEmpty" class="hidden" style="text-align:center;padding:34px 12px;color:var(--text-muted);">
+        No print jobs in this view yet. Share your QR code so customers can upload documents!
+      </div>
+    </section>
+
+    <!-- TAB 2: RATES & SHOP INFO -->
+    <section id="tab-rates" class="card hidden">
+      <h2 class="card-title">Rates &amp; Default Shop Settings</h2>
+      <p class="card-desc">Update per-copy / per-page prices and defaults. All changes save immediately to the server.</p>
+
+      <div class="grid-2">
+        <div class="field">
+          <label for="s_shopName">Shop Name</label>
+          <input type="text" id="s_shopName" class="input" maxlength="80" />
+        </div>
+        <div class="field">
+          <label for="s_shopTagline">Shop Tagline</label>
+          <input type="text" id="s_shopTagline" class="input" maxlength="120" />
+        </div>
+        <div class="field">
+          <label for="s_rateBW">Black &amp; White Rate</label>
+          <input type="number" id="s_rateBW" class="input" min="0" step="0.5" />
+          <div class="field-hint">Default: 5 rupees per copy/page</div>
+        </div>
+        <div class="field">
+          <label for="s_rateColor">Color Print Rate</label>
+          <input type="number" id="s_rateColor" class="input" min="0" step="0.5" />
+          <div class="field-hint">Default: 10 rupees per copy/page</div>
+        </div>
+        <div class="field">
+          <label for="s_currencySymbol">Currency Symbol</label>
+          <input type="text" id="s_currencySymbol" class="input" maxlength="6" />
+        </div>
+        <div class="field">
+          <label for="s_billingUnit">Billing Calculation</label>
+          <select id="s_billingUnit" class="select">
+            <option value="per_page">Per Page × Copies × Rate (Standard)</option>
+            <option value="per_copy">Flat Per Copy × Rate (Regardless of pages)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="s_defaultColorMode">Default Color Mode</label>
+          <select id="s_defaultColorMode" class="select">
+            <option value="bw">Black &amp; White</option>
+            <option value="color">Color</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="s_defaultCopies">Default Copies</label>
+          <input type="number" id="s_defaultCopies" class="input" min="1" max="500" />
+        </div>
+        <div class="field">
+          <label for="s_maxCopies">Max Copies Per Order</label>
+          <input type="number" id="s_maxCopies" class="input" min="1" max="1000" />
+        </div>
+        <div class="field">
+          <label for="s_publicBaseUrl">Public / QR Base URL (Optional)</label>
+          <input type="text" id="s_publicBaseUrl" class="input" placeholder="Leave blank to auto-detect LAN IP" />
+          <div class="field-hint">Set this to your domain (e.g. https://print.myshop.com) when hosted online.</div>
+        </div>
+      </div>
+
+      <button type="button" class="btn btn-primary" id="btnSaveRates">Save Rates &amp; Shop Settings</button>
+    </section>
+
+    <!-- TAB 3: PRINTERS -->
+    <section id="tab-printers" class="card hidden">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
+        <div>
+          <h2 class="card-title" style="margin:0;">Printer Management</h2>
+          <div style="font-size:0.84rem;color:var(--text-muted);">Choose the default printer and decide whether customers can pick another printer.</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-outline btn-sm" id="btnRefreshPrinters">Detect Windows Printers</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btnAddPrinter">+ Add Printer</button>
+        </div>
+      </div>
+
+      <div class="grid-2" style="margin-bottom:14px;">
+        <div class="field">
+          <label for="s_defaultPrinter">Default Printer</label>
+          <select id="s_defaultPrinter" class="select"></select>
+        </div>
+        <div class="field">
+          <label>&nbsp;</label>
+          <div class="toggle-row" style="margin:0;">
+            <div>
+              <div style="font-weight:800;font-size:0.88rem;">Allow Customer Printer Selection</div>
+              <div style="font-size:0.76rem;color:var(--text-muted);">OFF locks all orders to your default printer.</div>
+            </div>
+            <label class="switch blue">
+              <input type="checkbox" id="s_allowCustomerPrinterSelect" />
+              <span class="slider"></span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div style="font-size:0.8rem;font-weight:700;color:var(--text-muted);margin-bottom:8px;">
+        Configured Printers (System Name • Display Label • Color • Enabled)
+      </div>
+      <div id="printersEditor"></div>
+
+      <button type="button" class="btn btn-primary" id="btnSavePrinters" style="margin-top:12px;">Save Printer Settings</button>
+    </section>
+
+    <!-- TAB 4: PAYMENT & CONTROL -->
+    <section id="tab-payment" class="card hidden">
+      <h2 class="card-title">Payment, Auto-Print &amp; Security</h2>
+      <p class="card-desc">Configure UPI QR details, test mode, print dispatch mode, and your Admin PIN.</p>
+
+      <div class="grid-2">
+        <div class="field">
+          <label for="s_upiId">UPI ID (for PhonePe / GPay / Paytm QR)</label>
+          <input type="text" id="s_upiId" class="input" placeholder="e.g., yourshop@ybl or 9876543210@upi" />
+        </div>
+        <div class="field">
+          <label for="s_upiPayeeName">UPI Payee Name</label>
+          <input type="text" id="s_upiPayeeName" class="input" placeholder="e.g., QuickPrint Xerox" />
+        </div>
+      </div>
+
+      <div class="toggle-row">
+        <div>
+          <div style="font-weight:800;font-size:0.9rem;">Test Mode (Simulated Instant Payment)</div>
+          <div style="font-size:0.78rem;color:var(--text-muted);">Shows a test payment button on the customer page so you can verify auto-print anytime. Turn OFF in live shop use!</div>
+        </div>
+        <label class="switch green">
+          <input type="checkbox" id="s_testMode" />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="toggle-row">
+        <div>
+          <div style="font-weight:800;font-size:0.9rem;">Require UTR / Transaction Reference</div>
+          <div style="font-size:0.78rem;color:var(--text-muted);">Require customers to enter a UPI reference number before clicking "I Have Paid".</div>
+        </div>
+        <label class="switch blue">
+          <input type="checkbox" id="s_requireUtrForUpi" />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="grid-2" style="margin-top:14px;">
+        <div class="field">
+          <label for="s_printMode">Print Dispatch Mode</label>
+          <select id="s_printMode" class="select">
+            <option value="local_windows">Local Windows Direct Print (Shop PC)</option>
+            <option value="print_agent">Cloud Print Agent (Online Hosting + print-agent.js)</option>
+            <option value="demo_only">Demo Only (No physical printing)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="s_autoDeleteFilesHours">Auto-Delete Finished Files (Hours)</label>
+          <input type="number" id="s_autoDeleteFilesHours" class="input" min="0" max="720" />
+          <div class="field-hint">0 = keep files until manually deleted.</div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>Shop Print Agent Key (for Online Hosting Mode)</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <input type="text" id="s_agentKey" class="input" readonly style="flex:1;min-width:220px;font-family:monospace;" />
+          <button type="button" class="btn btn-outline btn-sm" id="btnCopyAgentKey">Copy</button>
+          <button type="button" class="btn btn-soft-danger btn-sm" id="btnRegenAgentKey">Regenerate</button>
+        </div>
+      </div>
+
+      <div class="field" style="max-width:320px;">
+        <label for="s_newPin">Change Admin PIN (Optional)</label>
+        <input type="password" id="s_newPin" class="input" minlength="4" placeholder="Enter new PIN (min 4 chars)" />
+      </div>
+
+      <button type="button" class="btn btn-primary" id="btnSavePayment">Save Payment &amp; Security Settings</button>
+
+      <!-- PhonePe Business PG v2 Automatic Verification Section -->
+      <hr style="border:none;border-top:1px solid var(--border);margin:24px 0 18px;" />
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+        <div>
+          <h3 style="margin:0;font-size:1.05rem;font-weight:900;color:#5b21b6;">PhonePe Business PG (Automatic Payment &amp; Print)</h3>
+          <div style="font-size:0.82rem;color:var(--text-muted);">Connect your PhonePe Business Payment Gateway (v2) credentials so payments auto-verify and print instantly.</div>
+        </div>
+        <span class="badge badge-gray" id="ppStatusBadge">Not Configured</span>
+      </div>
+
+      <div class="toggle-row">
+        <div>
+          <div style="font-weight:800;font-size:0.9rem;">Enable PhonePe Business Auto-Verify</div>
+          <div style="font-size:0.78rem;color:var(--text-muted);">When ON, customers pay via PhonePe Checkout / UPI QR and the server automatically triggers printing upon verified payment.</div>
+        </div>
+        <label class="switch green">
+          <input type="checkbox" id="s_ppEnabled" />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="grid-2" style="margin-top:12px;">
+        <div class="field">
+          <label for="s_ppEnv">Environment</label>
+          <select id="s_ppEnv" class="select">
+            <option value="sandbox">Sandbox / Test (UAT)</option>
+            <option value="production">Production (Live Real Money)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="s_ppClientVersion">Client Version</label>
+          <input type="text" id="s_ppClientVersion" class="input" placeholder="1" value="1" />
+        </div>
+        <div class="field">
+          <label for="s_ppClientId">Client ID</label>
+          <input type="text" id="s_ppClientId" class="input" placeholder="From PhonePe Business Developer Settings" style="font-family:monospace;" />
+        </div>
+        <div class="field">
+          <label for="s_ppClientSecret">Client Secret <span id="ppSecretHint" style="font-weight:600;color:var(--success);"></span></label>
+          <input type="password" id="s_ppClientSecret" class="input" placeholder="Leave blank to keep existing" style="font-family:monospace;" />
+        </div>
+        <div class="field">
+          <label for="s_ppWebhookUser">Webhook Username (Optional / Recommended)</label>
+          <input type="text" id="s_ppWebhookUser" class="input" placeholder="Same as PhonePe Dashboard webhook username" />
+        </div>
+        <div class="field">
+          <label for="s_ppWebhookPass">Webhook Password <span id="ppWebhookHint" style="font-weight:600;color:var(--success);"></span></label>
+          <input type="password" id="s_ppWebhookPass" class="input" placeholder="Leave blank to keep existing" />
+        </div>
+      </div>
+
+      <div class="notice notice-info" style="font-size:0.82rem;margin-top:6px;">
+        <strong>PhonePe Webhook URL:</strong>
+        <code id="ppWebhookUrl" style="word-break:break-all;font-weight:700;"></code>
+        <br />Set this URL in PhonePe Business Dashboard → Developer Settings → Webhooks, and enable events <code>checkout.order.completed</code> and <code>checkout.order.failed</code>.
+      </div>
+
+      <div id="ppMetaInfo" class="notice notice-info hidden"></div>
+
+      <div class="btn-row">
+        <button type="button" class="btn btn-primary" id="btnSavePhonePe" style="background:#5f259f;border-color:#5f259f;">Save PhonePe Settings</button>
+        <button type="button" class="btn btn-outline" id="btnTestPhonePe">Test PhonePe Connection</button>
+      </div>
+    </section>
+
+    <!-- TAB 4.5: FIREBASE / CLOUD FIRESTORE -->
+    <section id="tab-firebase" class="card hidden">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+        <div>
+          <h2 class="card-title" style="margin:0;">Firebase Cloud Firestore Sync</h2>
+          <div style="font-size:0.84rem;color:var(--text-muted);">Backup &amp; sync your shop settings, rates, printers, and print job history to Cloud Firestore.</div>
+        </div>
+        <span class="badge badge-gray" id="fbStatusBadge">Not Configured</span>
+      </div>
+
+      <div class="notice notice-warning" style="margin-top:12px;">
+        <strong>Security Warning:</strong> Never keep open Firestore rules (<code>allow read, write: if request.time &lt; timestamp.date(2050, 1, 29)</code>) in production. For full security, download a <strong>Service Account JSON</strong> into <code>data/firebase-service-account.json</code> and apply the locked rules from <code>firestore.rules</code>. In Web API Key mode, your Admin PIN hash and Agent Key are automatically kept local and never uploaded.
+      </div>
+
+      <div class="toggle-row">
+        <div>
+          <div style="font-weight:800;font-size:0.9rem;">Enable Cloud Firestore Sync</div>
+          <div style="font-size:0.78rem;color:var(--text-muted);">Local JSON storage always continues working even if internet drops.</div>
+        </div>
+        <label class="switch green">
+          <input type="checkbox" id="s_fbEnabled" />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="grid-2" style="margin-top:12px;">
+        <div class="field">
+          <label for="s_fbProjectId">Firebase Project ID</label>
+          <input type="text" id="s_fbProjectId" class="input" placeholder="msc-management-85448" />
+          <div class="field-hint">Find in Firebase Console → Project Settings → General.</div>
+        </div>
+        <div class="field">
+          <label for="s_fbDatabaseId">Database ID</label>
+          <input type="text" id="s_fbDatabaseId" class="input" value="(default)" placeholder="(default)" />
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="s_fbApiKey">Firebase Web API Key (optional if using Service Account)</label>
+        <input type="text" id="s_fbApiKey" class="input" placeholder="e.g., AIzaSy..." style="font-family:monospace;" />
+        <div class="field-hint">Find in Firebase Console → Project Settings → Your apps → Web App (<code>&lt;/&gt;</code>).</div>
+      </div>
+
+      <div id="fbMetaInfo" class="notice notice-info hidden"></div>
+
+      <div class="btn-row">
+        <button type="button" class="btn btn-primary" id="btnSaveFirebase">Save Firebase Settings</button>
+        <button type="button" class="btn btn-outline" id="btnTestFirebase">Test Connection</button>
+        <button type="button" class="btn btn-success" id="btnSyncFirebaseNow">Sync All Now</button>
+      </div>
+    </section>
+
+    <!-- TAB 5: SHOP QR CODE -->
+    <section id="tab-qr" class="card hidden" style="text-align:center;">
+      <h2 class="card-title">Customer Scan-to-Print QR Code</h2>
+      <p class="card-desc">Display this QR code on your shop counter. Customers scan it to open the upload &amp; print page.</p>
+
+      <div class="qr-frame" id="adminQrFrame" style="margin:10px auto;padding:16px;"></div>
+      <div style="margin:12px 0;">
+        <code id="qrUrlText" style="background:var(--surface-alt);border:1px solid var(--border);padding:8px 14px;border-radius:8px;font-size:0.95rem;font-weight:700;"></code>
+      </div>
+      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:14px;">
+        <button type="button" class="btn btn-outline" id="btnCopyQrUrl">Copy Upload Link</button>
+        <a href="/qr" target="_blank" class="btn btn-primary">Open Printable Shop Poster</a>
+      </div>
+      <div class="field-hint" style="margin-top:14px;max-width:520px;margin-left:auto;margin-right:auto;">
+        In local shop mode, make sure customer phones are connected to your shop Wi-Fi, OR deploy this app online and set the Public URL in <strong>Rates &amp; Shop Info</strong> so customers can scan with mobile data too.
+      </div>
+    </section>
+  </div>
+
+  <!-- Image Preview Lightbox -->
+  <div id="previewModal" class="modal-overlay hidden">
+    <div class="modal-card" style="max-width:760px;">
+      <div class="modal-header">
+        <strong id="previewTitle">Document Preview</strong>
+        <button type="button" class="btn btn-outline btn-sm" id="btnClosePreview">Close</button>
+      </div>
+      <div id="previewBody" style="background:#0f172a;border-radius:12px;padding:12px;text-align:center;max-height:76vh;overflow:auto;"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/js/config.js"></script>
+  <script src="/js/qrcode.js"></script>
+  <script src="/js/admin.js"></script>
+</body>
+</html>
