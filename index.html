@@ -166,19 +166,33 @@
         </div>
       </div>
 
-      <!-- Real UPI QR Section (Merchant-safe Scan & Gallery Flow) -->
+      <!-- Clean 2-Button Payment Choice (A: Scan QR | B: Cash) -->
+      <div id="paymentChoiceGrid" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0;">
+        <button type="button" id="btnChooseScanQR" class="card" style="margin:0;padding:18px 12px;text-align:center;cursor:pointer;border:2px solid #5f259f;background:#f5f3ff;">
+          <div style="font-size:1.9rem;line-height:1;">📷</div>
+          <div style="font-weight:900;font-size:1.02rem;color:#5b21b6;margin-top:6px;">A. Scan QR</div>
+          <div style="font-size:0.78rem;color:#6d28d9;margin-top:3px;">PhonePe / GPay / Paytm</div>
+        </button>
+        <button type="button" id="btnCashPay" class="card" style="margin:0;padding:18px 12px;text-align:center;cursor:pointer;border:2px solid #0284c7;background:#f0f9ff;">
+          <div style="font-size:1.9rem;line-height:1;">💵</div>
+          <div style="font-weight:900;font-size:1.02rem;color:#0369a1;margin-top:6px;">B. Cash</div>
+          <div style="font-size:0.78rem;color:#0c4a6e;margin-top:3px;">Pay <span id="cashPayAmount">₹5</span> at Counter</div>
+        </button>
+      </div>
+
+      <!-- Real UPI QR Section (Shown after tapping A. Scan QR) -->
       <div id="upiSection" class="pay-qr-box hidden">
-        <div style="font-weight:900;font-size:0.98rem;margin-bottom:4px;">Option 1: Online UPI Payment (Scan QR)</div>
+        <div style="font-weight:900;font-size:0.98rem;margin-bottom:4px;">Scan QR with PhonePe, GPay or Paytm</div>
         <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:10px;">
-          Note: Direct UPI links are blocked by NPCI for merchant QR IDs. Please <strong>scan this QR</strong> using PhonePe/GPay/Paytm (or save it and use <strong>Scan from Gallery</strong>).
+          Scan the counter QR code with your UPI app, or tap <strong>Save QR Image</strong> → <strong>Scan from Gallery</strong>.
         </div>
         <div class="qr-frame" id="upiQrFrame"></div>
         <div class="upi-pill" id="upiIdPill">UPI: -</div>
 
         <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px;">
-          <button type="button" class="btn btn-primary btn-sm" id="btnSaveQr">Save QR Image</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btnOpenScanner">📷 Open Camera Scanner</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btnSaveQr">Save QR Image</button>
           <button type="button" class="btn btn-outline btn-sm" id="btnCopyUpiId">Copy UPI ID</button>
-          <button type="button" class="btn btn-outline btn-sm" id="btnOpenScanner">📷 Scan Shop QR</button>
         </div>
 
         <div class="field" style="width:100%;max-width:340px;margin:16px auto 0;text-align:left;">
@@ -187,18 +201,7 @@
         </div>
 
         <button type="button" class="btn btn-success btn-block" id="btnConfirmUpiPaid" style="max-width:340px;margin-top:12px;">
-          I Have Paid Online — Submit for Print
-        </button>
-      </div>
-
-      <!-- Dedicated Cash Payment Card -->
-      <div id="cashSection" class="pay-qr-box" style="margin-top:14px;border-color:#0ea5e9;background:#f0f9ff;">
-        <div style="font-weight:900;font-size:0.98rem;color:#0369a1;margin-bottom:4px;">Option 2: 💵 Pay Cash at Counter</div>
-        <div style="font-size:0.82rem;color:#0c4a6e;margin-bottom:12px;">
-          Not paying online? Give <strong id="cashPayAmount">₹5</strong> cash at the counter. Printing will start automatically once Admin approves!
-        </div>
-        <button type="button" class="btn btn-block" id="btnCashPay" style="max-width:340px;margin:0 auto;background:#0284c7;color:#fff;font-size:0.98rem;padding:12px 18px;">
-          💵 Request Cash Print (Admin Approval)
+          I Have Paid — Submit for Print
         </button>
       </div>
 
