@@ -533,6 +533,50 @@
     $('s_fbDatabaseId').value = fb.databaseId || '(default)';
     $('s_fbApiKey').value = fb.apiKey || '';
     renderFirebaseStatus(s.firebaseStatus);
+
+    const pp = s.phonepe || {};
+    if ($('s_ppEnabled')) {
+      $('s_ppEnabled').checked = Boolean(pp.enabled);
+      $('s_ppEnv').value = pp.env === 'production' ? 'production' : 'sandbox';
+      $('s_ppClientId').value = pp.clientId || '';
+      $('s_ppClientVersion').value = pp.clientVersion || '1';
+      $('s_ppClientSecret').value = '';
+      $('ppSecretHint').textContent = pp.hasClientSecret ? '(Saved)' : '';
+      $('s_ppWebhookUser').value = pp.webhookUsername || '';
+      $('s_ppWebhookPass').value = '';
+      $('ppWebhookHint').textContent = pp.hasWebhookPassword ? '(Saved)' : '';
+      const apiBase = (window.APP_CONFIG && window.APP_CONFIG.API_BASE) || window.location.origin;
+      $('ppWebhookUrl').textContent = `${apiBase}/api/payments/phonepe/webhook`;
+      renderPhonePeStatus(s.phonepeStatus);
+    }
+  }
+
+  function renderPhonePeStatus(st) {
+    const badge = $('ppStatusBadge');
+    const meta = $('ppMetaInfo');
+    if (!badge || !meta) return;
+    if (!st || !st.configured) {
+      badge.className = 'badge badge-gray';
+      badge.textContent = st && st.enabled ? 'Missing Credentials' : 'Disabled';
+      if (st && st.lastError) {
+        meta.className = 'notice notice-danger';
+        meta.textContent = `Last Error: ${st.lastError}`;
+        meta.classList.remove('hidden');
+      } else {
+        meta.classList.add('hidden');
+      }
+      return;
+    }
+    const envLabel = st.env === 'production' ? 'LIVE' : 'SANDBOX';
+    badge.className = st.lastError ? 'badge badge-amber' : 'badge badge-green';
+    badge.textContent = st.lastError ? `Check Auth (${envLabel})` : `Active (${envLabel})`;
+    const parts = [`Mode: ${st.env}`];
+    parts.push(`Webhook: ${st.webhookConfigured ? 'Secured' : 'Not set'}`);
+    if (st.lastSuccessAt) parts.push(`Last OK: ${new Date(st.lastSuccessAt).toLocaleString()}`);
+    if (st.lastError) parts.push(`Last Error: ${st.lastError}`);
+    meta.className = st.lastError ? 'notice notice-danger' : 'notice notice-success';
+    meta.textContent = parts.join(' • ');
+    meta.classList.remove('hidden');
   }
 
   function renderFirebaseStatus(st) {
@@ -782,6 +826,39 @@
         showToast('New Agent Key generated!');
       } catch (err) {
         showAdminError(err.message);
+      }
+    });
+
+    // PhonePe Business PG v2 Settings
+    $('btnSavePhonePe').addEventListener('click', () => {
+      const ppPatch = {
+        enabled: $('s_ppEnabled').checked,
+        env: $('s_ppEnv').value,
+        clientId: $('s_ppClientId').value.trim(),
+        clientVersion: $('s_ppClientVersion').value.trim() || '1',
+        webhookUsername: $('s_ppWebhookUser').value.trim()
+      };
+      const sec = $('s_ppClientSecret').value.trim();
+      const wp = $('s_ppWebhookPass').value.trim();
+      if (sec) ppPatch.clientSecret = sec;
+      if (wp) ppPatch.webhookPassword = wp;
+      saveSettingsPatch({ phonepe: ppPatch }, 'PhonePe Business settings saved!');
+    });
+
+    $('btnTestPhonePe').addEventListener('click', async () => {
+      const btn = $('btnTestPhonePe');
+      btn.disabled = true;
+      btn.textContent = 'Testing...';
+      showAdminError('');
+      try {
+        const res = await api('/api/admin/phonepe/test', { method: 'POST' });
+        renderPhonePeStatus(res.phonepeStatus);
+        showToast(`PhonePe ${res.result.env.toUpperCase()} auth verified!`);
+      } catch (err) {
+        showAdminError(`PhonePe test failed: ${err.message}`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Test PhonePe Connection';
       }
     });
 

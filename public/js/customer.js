@@ -11,7 +11,8 @@
     editingPageId: null,
     cropper: null,
     sse: null,
-    pollTimer: null
+    pollTimer: null,
+    currentUpiUrl: ''
   };
 
   // Shortcuts
@@ -458,6 +459,7 @@
     $('payDetails').textContent = `${modeLabel} • ${j.pageCount} pg × ${j.copies} cop${j.copies === 1 ? 'y' : 'ies'}`;
     $('payTotal').textContent = fmtMoney(j.totalAmount);
     $('testPayAmount').textContent = fmtMoney(j.totalAmount);
+    if ($('cashPayAmount')) $('cashPayAmount').textContent = fmtMoney(j.totalAmount);
 
     const notice = $('controlModeNotice');
     if (j.requiresApproval) {
@@ -468,24 +470,39 @@
       notice.textContent = 'Auto-Print is ON: Your document will print automatically right after payment confirmation!';
     }
 
-    // UPI QR
-    if (cfg.upiId && cfg.upiId.trim()) {
-      $('upiSection').classList.remove('hidden');
+    // PhonePe Business PG v2 (Instant Auto-Verify)
+    const ppEnabled = Boolean(cfg.phonepeEnabled);
+    const ppSection = $('phonepeSection');
+    if (ppSection) {
+      ppSection.classList.toggle('hidden', !ppEnabled);
+      if (ppEnabled) {
+        $('phonepePayAmount').textContent = fmtMoney(j.totalAmount);
+        $('phonepeModeHint').textContent = cfg.phonepeEnv === 'production'
+          ? 'Instant bank verification • No manual UTR needed'
+          : 'PhonePe Sandbox (Test) mode active';
+      }
+    }
+
+    // UPI QR (prepared hidden behind button "A. Scan QR")
+    if ($('upiSection')) $('upiSection').classList.add('hidden');
+    if (!ppEnabled && cfg.upiId && cfg.upiId.trim()) {
       $('upiMissingNotice').classList.add('hidden');
       const pa = encodeURIComponent(cfg.upiId.trim());
       const pn = encodeURIComponent((cfg.upiPayeeName || cfg.shopName || 'Print Shop').slice(0, 40));
       const am = Number(j.totalAmount).toFixed(2);
       const tn = encodeURIComponent(`Print ${j.jobNumber}`);
       const upiUrl = `upi://pay?pa=${pa}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
+      state.currentUpiUrl = upiUrl;
 
-      $('upiDeepLink').href = upiUrl;
+      if ($('upiDeepLink')) $('upiDeepLink').href = upiUrl;
       $('upiIdPill').textContent = `UPI ID: ${cfg.upiId.trim()}`;
       $('utrLabel').textContent = cfg.requireUtrForUpi
-        ? 'UPI Transaction / UTR Reference (Required)'
-        : 'UPI Transaction / UTR Reference (Optional)';
-      window.OfflineQR.renderToElement($('upiQrFrame'), upiUrl, 210);
+        ? 'UTR / Transaction Reference (Required for Online)'
+        : 'UTR / Transaction Reference (Optional)';
+      window.OfflineQR.renderToElement($('upiQrFrame'), upiUrl, 220);
+    } else if (ppEnabled) {
+      $('upiMissingNotice').classList.add('hidden');
     } else {
-      $('upiSection').classList.add('hidden');
       $('upiMissingNotice').classList.remove('hidden');
     }
 
@@ -493,9 +510,223 @@
     $('testModeBox').classList.toggle('hidden', !cfg.testMode);
   }
 
+  async function startPhonePePayment() {
+    if (!state.job) return;
+    const btn = $('btnPhonePePay');
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = 'Opening PhonePe...';
+    showError('');
+    try {
+      const res = await api(`/api/jobs/${state.job.id}/phonepe/create`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ returnBaseUrl: window.location.origin })
+      });
+      if (!res.redirectUrl) {
+        throw new Error('PhonePe did not return a payment page URL.');
+      }
+      window.location.href = res.redirectUrl;
+    } catch (err) {
+      showError(err.message);
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  }
+
+  async function checkPhonePeReturn() {
+    const params = new URLSearchParams(window.location.search);
+    const jobId = params.get('jobId');
+    const tok = params.get('t');
+    const isPp = params.get('pp') === '1';
+    if (!jobId || !tok || !isPp) return false;
+
+    state.accessToken = tok;
+    goToStep(4);
+    $('statusTitle').textContent = 'Verifying PhonePe Payment...';
+    $('statusMessage').textContent = 'Confirming your payment directly with PhonePe. Your print will start automatically!';
+
+    try {
+      const data = await api(`/api/jobs/${jobId}/phonepe/verify`, { method: 'POST' });
+      state.job = data.job;
+      renderStatus(state.job);
+      subscribeJobStatus(state.job.id);
+
+      // Clean query string so refreshing won't re-trigger verify unnecessarily
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+
+      // If still PENDING (bank processing), retry verification a few times in background
+      if (data.state === 'PENDING' && state.job.paymentStatus !== 'paid') {
+        let tries = 0;
+        const retry = setInterval(async () => {
+          tries++;
+          try {
+            const r = await api(`/api/jobs/${jobId}/phonepe/verify`, { method: 'POST' });
+            state.job = r.job;
+            renderStatus(state.job);
+            if (r.state !== 'PENDING' || state.job.paymentStatus === 'paid' || tries >= 12) {
+              clearInterval(retry);
+            }
+          } catch (_) {
+            if (tries >= 12) clearInterval(retry);
+          }
+        }, 3000);
+      }
+      return true;
+    } catch (err) {
+      showError('Payment check error: ' + err.message);
+      return false;
+    }
+  }
+
+  function downloadUpiQrImage() {
+    if (!state.currentUpiUrl || !state.job || !state.config) {
+      return showToast('QR code is not ready yet.');
+    }
+    const qrCanvas = document.createElement('canvas');
+    window.OfflineQR.renderToCanvas(qrCanvas, state.currentUpiUrl, 420, 4);
+
+    const pad = 28;
+    const headerH = 56;
+    const footerH = 68;
+    const out = document.createElement('canvas');
+    out.width = qrCanvas.width + pad * 2;
+    out.height = qrCanvas.height + headerH + footerH;
+    const ctx = out.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, out.width, out.height);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 20px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(state.config.shopName || 'Auto Print', out.width / 2, 34);
+
+    ctx.drawImage(qrCanvas, pad, headerH);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 22px sans-serif';
+    ctx.fillText(`Pay ${fmtMoney(state.job.totalAmount)}  •  ${state.job.jobNumber}`, out.width / 2, headerH + qrCanvas.height + 28);
+    ctx.fillStyle = '#475569';
+    ctx.font = '15px sans-serif';
+    ctx.fillText(`UPI: ${state.config.upiId || ''}`, out.width / 2, headerH + qrCanvas.height + 54);
+
+    const link = document.createElement('a');
+    link.download = `QR-${state.job.jobNumber}.png`;
+    link.href = out.toDataURL('image/png');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast('QR saved! Open PhonePe/GPay → Scan from Gallery.');
+  }
+
+  function copyUpiId() {
+    const upi = (state.config && state.config.upiId || '').trim();
+    if (!upi) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(upi).then(() => showToast('UPI ID copied: ' + upi)).catch(() => {
+        showToast('UPI ID: ' + upi);
+      });
+    } else {
+      showToast('UPI ID: ' + upi);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Live Camera QR Scanner (reads shop counter UPI QR using BarcodeDetector)
+  // -------------------------------------------------------------------------
+  let scannerStream = null;
+  let scannerRaf = null;
+
+  async function openQrScanner() {
+    $('scannerModal').classList.remove('hidden');
+    $('scannerResult').classList.add('hidden');
+    $('btnScannerConfirmPaid').classList.add('hidden');
+    $('scannerStatus').className = 'notice notice-info';
+    $('scannerStatus').textContent = 'Starting camera... Point at the shop counter QR code.';
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      $('scannerStatus').className = 'notice notice-warning';
+      $('scannerStatus').textContent = 'Camera access is not available in this browser. Please use "Save QR Image" and scan from PhonePe/GPay gallery.';
+      return;
+    }
+
+    try {
+      scannerStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false
+      });
+      const video = $('scannerVideo');
+      video.srcObject = scannerStream;
+      await video.play();
+
+      if (!('BarcodeDetector' in window)) {
+        $('scannerStatus').className = 'notice notice-warning';
+        $('scannerStatus').textContent = 'Auto QR reading is not supported in this browser. Please scan the shop QR directly in PhonePe/GPay, then tap "I Have Paid".';
+        $('btnScannerConfirmPaid').classList.remove('hidden');
+        return;
+      }
+
+      const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+      $('scannerStatus').textContent = 'Camera active! Hold steady over the shop QR code.';
+
+      const scanLoop = async () => {
+        if (!scannerStream) return;
+        try {
+          const codes = await detector.detect(video);
+          if (codes && codes.length > 0) {
+            const raw = String(codes[0].rawValue || '').trim();
+            stopQrScannerStream();
+            let display = `QR Scanned: ${raw.slice(0, 80)}`;
+            if (/^upi:\/\/pay/i.test(raw)) {
+              try {
+                const u = new URL(raw);
+                const pa = u.searchParams.get('pa') || '';
+                const pn = u.searchParams.get('pn') || 'Merchant';
+                display = `Verified Merchant QR: ${pn} (${pa}). Now pay ${fmtMoney(state.job.totalAmount)} in PhonePe/GPay/Paytm, then tap "I Have Paid — Submit" below.`;
+              } catch (_) {}
+            }
+            $('scannerStatus').className = 'notice notice-success';
+            $('scannerStatus').textContent = 'QR code scanned successfully!';
+            $('scannerResult').textContent = display;
+            $('scannerResult').classList.remove('hidden');
+            $('btnScannerConfirmPaid').classList.remove('hidden');
+            return;
+          }
+        } catch (_) {}
+        scannerRaf = requestAnimationFrame(scanLoop);
+      };
+      scannerRaf = requestAnimationFrame(scanLoop);
+    } catch (err) {
+      $('scannerStatus').className = 'notice notice-danger';
+      $('scannerStatus').textContent = 'Could not open camera: ' + err.message;
+    }
+  }
+
+  function stopQrScannerStream() {
+    if (scannerRaf) {
+      cancelAnimationFrame(scannerRaf);
+      scannerRaf = null;
+    }
+    if (scannerStream) {
+      scannerStream.getTracks().forEach(t => t.stop());
+      scannerStream = null;
+    }
+    const video = $('scannerVideo');
+    if (video) video.srcObject = null;
+  }
+
+  function closeQrScanner() {
+    stopQrScannerStream();
+    $('scannerModal').classList.add('hidden');
+  }
+
   async function submitPayment(method) {
     const utrRef = $('utrInput').value.trim();
-    const btn = method === 'test' ? $('btnTestPay') : $('btnConfirmUpiPaid');
+    const btn = method === 'test'
+      ? $('btnTestPay')
+      : (method === 'cash' ? $('btnCashPay') : $('btnConfirmUpiPaid'));
     const origText = btn.textContent;
     btn.disabled = true;
     btn.textContent = 'Submitting...';
@@ -702,6 +933,32 @@
     });
     $('copiesInput').addEventListener('input', updatePricingUI);
 
+    if ($('btnChooseScanQR')) {
+      $('btnChooseScanQR').addEventListener('click', () => {
+        if ($('upiSection')) {
+          $('upiSection').classList.remove('hidden');
+          $('upiSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        openQrScanner();
+      });
+    }
+    if ($('btnSaveQr')) $('btnSaveQr').addEventListener('click', downloadUpiQrImage);
+    if ($('btnCopyUpiId')) $('btnCopyUpiId').addEventListener('click', copyUpiId);
+    if ($('btnOpenScanner')) $('btnOpenScanner').addEventListener('click', openQrScanner);
+    if ($('btnCloseScanner')) $('btnCloseScanner').addEventListener('click', closeQrScanner);
+    if ($('btnCancelScanner')) $('btnCancelScanner').addEventListener('click', closeQrScanner);
+    if ($('btnScannerConfirmPaid')) {
+      $('btnScannerConfirmPaid').addEventListener('click', () => {
+        closeQrScanner();
+        submitPayment('upi');
+      });
+    }
+    if ($('btnCashPay')) {
+      $('btnCashPay').addEventListener('click', () => submitPayment('cash'));
+    }
+    if ($('btnPhonePePay')) {
+      $('btnPhonePePay').addEventListener('click', startPhonePePayment);
+    }
     $('btnConfirmUpiPaid').addEventListener('click', () => submitPayment('upi'));
     $('btnTestPay').addEventListener('click', () => submitPayment('test'));
     $('btnNewPrint').addEventListener('click', resetForNewPrint);
@@ -725,5 +982,7 @@
   }
 
   bindEvents();
-  loadConfig().catch(err => showError('Could not connect to print server: ' + err.message));
+  loadConfig()
+    .then(() => checkPhonePeReturn())
+    .catch(err => showError('Could not connect to print server: ' + err.message));
 })();
