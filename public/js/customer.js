@@ -491,10 +491,14 @@
       const pn = encodeURIComponent((cfg.upiPayeeName || cfg.shopName || 'Print Shop').slice(0, 40));
       const am = Number(j.totalAmount).toFixed(2);
       const tn = encodeURIComponent(`Print ${j.jobNumber}`);
-      const upiUrl = `upi://pay?pa=${pa}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
+      const upiQuery = `pa=${pa}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
+      const upiUrl = `upi://pay?${upiQuery}`;
       state.currentUpiUrl = upiUrl;
 
       if ($('upiDeepLink')) $('upiDeepLink').href = upiUrl;
+      if ($('linkPhonePe')) $('linkPhonePe').href = `phonepe://pay?${upiQuery}`;
+      if ($('linkGPay')) $('linkGPay').href = `tez://upi/pay?${upiQuery}`;
+      if ($('linkPaytm')) $('linkPaytm').href = `paytmmp://pay?${upiQuery}`;
       $('upiIdPill').textContent = `UPI ID: ${cfg.upiId.trim()}`;
       $('utrLabel').textContent = cfg.requireUtrForUpi
         ? 'UTR / Transaction Reference (Required for Online)'
@@ -760,6 +764,14 @@
     $('stAmount').textContent = fmtMoney(j.totalAmount);
     $('stPayStatus').textContent = (j.paymentStatus || 'unpaid').replace(/_/g, ' ').toUpperCase();
 
+    if ($('cashCodeBox') && $('cashCodeText')) {
+      const showCashCode = j.paymentMethod === 'cash' && j.cashCode && j.status === 'awaiting_approval';
+      $('cashCodeBox').classList.toggle('hidden', !showCashCode);
+      if (showCashCode) {
+        $('cashCodeText').textContent = `CASH-${j.cashCode}`;
+      }
+    }
+
     const circle = $('statusCircle');
     const spinner = $('statusSpinner');
     const glyph = $('statusGlyph');
@@ -933,28 +945,25 @@
     });
     $('copiesInput').addEventListener('input', updatePricingUI);
 
-    if ($('btnChooseScanQR')) {
-      $('btnChooseScanQR').addEventListener('click', () => {
-        if ($('upiSection')) {
+    if ($('btnChooseUpiApps')) {
+      $('btnChooseUpiApps').addEventListener('click', () => {
+        if ($('upiSection') && state.config && state.config.upiId) {
           $('upiSection').classList.remove('hidden');
           $('upiSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else if ($('upiMissingNotice')) {
+          $('upiMissingNotice').classList.remove('hidden');
         }
-        openQrScanner();
       });
     }
     if ($('btnSaveQr')) $('btnSaveQr').addEventListener('click', downloadUpiQrImage);
     if ($('btnCopyUpiId')) $('btnCopyUpiId').addEventListener('click', copyUpiId);
-    if ($('btnOpenScanner')) $('btnOpenScanner').addEventListener('click', openQrScanner);
-    if ($('btnCloseScanner')) $('btnCloseScanner').addEventListener('click', closeQrScanner);
-    if ($('btnCancelScanner')) $('btnCancelScanner').addEventListener('click', closeQrScanner);
-    if ($('btnScannerConfirmPaid')) {
-      $('btnScannerConfirmPaid').addEventListener('click', () => {
-        closeQrScanner();
-        submitPayment('upi');
-      });
-    }
     if ($('btnCashPay')) {
-      $('btnCashPay').addEventListener('click', () => submitPayment('cash'));
+      $('btnCashPay').addEventListener('click', () => {
+        if (!window.confirm(`Pay ${fmtMoney(state.job ? state.job.totalAmount : 0)} in Cash at counter? Printing will start only after Admin approves.`)) {
+          return;
+        }
+        submitPayment('cash');
+      });
     }
     if ($('btnPhonePePay')) {
       $('btnPhonePePay').addEventListener('click', startPhonePePayment);
