@@ -460,6 +460,7 @@
     $('payTotal').textContent = fmtMoney(j.totalAmount);
     $('testPayAmount').textContent = fmtMoney(j.totalAmount);
     if ($('cashPayAmount')) $('cashPayAmount').textContent = fmtMoney(j.totalAmount);
+    if ($('manualPayAmount')) $('manualPayAmount').textContent = fmtMoney(j.totalAmount);
 
     const notice = $('controlModeNotice');
     if (j.requiresApproval) {
@@ -490,20 +491,16 @@
       const pa = encodeURIComponent(cfg.upiId.trim());
       const pn = encodeURIComponent((cfg.upiPayeeName || cfg.shopName || 'Print Shop').slice(0, 40));
       const am = Number(j.totalAmount).toFixed(2);
-      const tn = encodeURIComponent(`Print ${j.jobNumber}`);
-      const upiQuery = `pa=${pa}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
-      const upiUrl = `upi://pay?${upiQuery}`;
+      // Generate a STATIC merchant QR (NO pre-filled &am= amount) so customer types amount manually
+      // and NPCI/PhonePe allows scanning cleanly without any link/amount block!
+      const upiUrl = `upi://pay?pa=${pa}&pn=${pn}&cu=INR`;
       state.currentUpiUrl = upiUrl;
 
-      if ($('upiDeepLink')) $('upiDeepLink').href = upiUrl;
-      if ($('linkPhonePe')) $('linkPhonePe').href = `phonepe://pay?${upiQuery}`;
-      if ($('linkGPay')) $('linkGPay').href = `tez://upi/pay?${upiQuery}`;
-      if ($('linkPaytm')) $('linkPaytm').href = `paytmmp://pay?${upiQuery}`;
       $('upiIdPill').textContent = `UPI ID: ${cfg.upiId.trim()}`;
       $('utrLabel').textContent = cfg.requireUtrForUpi
         ? 'UTR / Transaction Reference (Required for Online)'
         : 'UTR / Transaction Reference (Optional)';
-      window.OfflineQR.renderToElement($('upiQrFrame'), upiUrl, 220);
+      window.OfflineQR.renderToElement($('upiQrFrame'), upiUrl, 210);
     } else if (ppEnabled) {
       $('upiMissingNotice').classList.add('hidden');
     } else {
