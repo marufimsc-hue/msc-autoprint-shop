@@ -11,7 +11,7 @@
 (function (global) {
   'use strict';
 
-  const RENDER_API_URL = '';
+  const RENDER_API_URL = 'https://autoprint-backend-qf2h.onrender.com';
 
   function isLocalHost(host) {
     return (
