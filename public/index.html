@@ -166,34 +166,44 @@
         </div>
       </div>
 
-      <!-- Clean 2-Button Payment Choice (A: Scan QR | B: Cash) -->
+      <!-- Clean 2-Button Payment Choice: Pay via UPI Apps | Secure Cash -->
       <div id="paymentChoiceGrid" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0;">
-        <button type="button" id="btnChooseScanQR" class="card" style="margin:0;padding:18px 12px;text-align:center;cursor:pointer;border:2px solid #5f259f;background:#f5f3ff;">
-          <div style="font-size:1.9rem;line-height:1;">📷</div>
-          <div style="font-weight:900;font-size:1.02rem;color:#5b21b6;margin-top:6px;">A. Scan QR</div>
-          <div style="font-size:0.78rem;color:#6d28d9;margin-top:3px;">PhonePe / GPay / Paytm</div>
+        <button type="button" id="btnChooseUpiApps" class="card" style="margin:0;padding:18px 12px;text-align:center;cursor:pointer;border:2px solid #5f259f;background:#f5f3ff;">
+          <div style="font-size:1.9rem;line-height:1;">💳</div>
+          <div style="font-weight:900;font-size:1.02rem;color:#5b21b6;margin-top:6px;">Pay Online</div>
+          <div style="font-size:0.78rem;color:#6d28d9;margin-top:3px;">All UPI Apps</div>
         </button>
         <button type="button" id="btnCashPay" class="card" style="margin:0;padding:18px 12px;text-align:center;cursor:pointer;border:2px solid #0284c7;background:#f0f9ff;">
           <div style="font-size:1.9rem;line-height:1;">💵</div>
-          <div style="font-weight:900;font-size:1.02rem;color:#0369a1;margin-top:6px;">B. Cash</div>
+          <div style="font-weight:900;font-size:1.02rem;color:#0369a1;margin-top:6px;">Cash</div>
           <div style="font-size:0.78rem;color:#0c4a6e;margin-top:3px;">Pay <span id="cashPayAmount">₹5</span> at Counter</div>
         </button>
       </div>
 
-      <!-- Real UPI QR Section (Shown after tapping A. Scan QR) -->
+      <!-- Direct UPI Apps Section (Shown after tapping Pay Online) -->
       <div id="upiSection" class="pay-qr-box hidden">
-        <div style="font-weight:900;font-size:0.98rem;margin-bottom:4px;">Scan QR with PhonePe, GPay or Paytm</div>
-        <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:10px;">
-          Scan the counter QR code with your UPI app, or tap <strong>Save QR Image</strong> → <strong>Scan from Gallery</strong>.
+        <div style="font-weight:900;font-size:0.98rem;margin-bottom:4px;">Choose Your Payment App</div>
+        <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:12px;">
+          Tap any app installed on your phone to pay directly.
         </div>
-        <div class="qr-frame" id="upiQrFrame"></div>
-        <div class="upi-pill" id="upiIdPill">UPI: -</div>
 
-        <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px;">
-          <button type="button" class="btn btn-primary btn-sm" id="btnOpenScanner">📷 Open Camera Scanner</button>
-          <button type="button" class="btn btn-outline btn-sm" id="btnSaveQr">Save QR Image</button>
-          <button type="button" class="btn btn-outline btn-sm" id="btnCopyUpiId">Copy UPI ID</button>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;width:100%;max-width:340px;margin:0 auto;">
+          <a href="#" id="linkPhonePe" class="btn btn-sm" style="background:#5f259f;color:#fff;padding:12px 10px;text-decoration:none;justify-content:center;font-weight:800;">PhonePe</a>
+          <a href="#" id="linkGPay" class="btn btn-sm" style="background:#1a73e8;color:#fff;padding:12px 10px;text-decoration:none;justify-content:center;font-weight:800;">Google Pay</a>
+          <a href="#" id="linkPaytm" class="btn btn-sm" style="background:#00baf2;color:#0f172a;padding:12px 10px;text-decoration:none;justify-content:center;font-weight:800;">Paytm</a>
+          <a href="#" id="upiDeepLink" class="btn btn-primary btn-sm" style="padding:12px 10px;text-decoration:none;justify-content:center;font-weight:800;">All UPI Apps</a>
         </div>
+
+        <div style="margin-top:14px;">
+          <div class="upi-pill" id="upiIdPill">UPI: -</div>
+          <button type="button" class="btn btn-outline btn-sm" id="btnCopyUpiId" style="margin-left:6px;">Copy UPI ID</button>
+        </div>
+
+        <details style="margin-top:14px;width:100%;max-width:340px;text-align:center;">
+          <summary style="cursor:pointer;font-size:0.82rem;font-weight:700;color:var(--primary);">Show QR Code Instead (Backup)</summary>
+          <div class="qr-frame" id="upiQrFrame" style="margin:10px auto;"></div>
+          <button type="button" class="btn btn-outline btn-sm" id="btnSaveQr">Save QR Image</button>
+        </details>
 
         <div class="field" style="width:100%;max-width:340px;margin:16px auto 0;text-align:left;">
           <label for="utrInput" id="utrLabel">UTR / Transaction Reference (Optional)</label>
@@ -233,6 +243,11 @@
         <div class="badge badge-blue" id="statusJobBadge" style="margin-bottom:10px;">PRT-1001</div>
         <h1 class="card-title" id="statusTitle" style="font-size:1.35rem;">Processing your order...</h1>
         <p class="card-desc" id="statusMessage" style="max-width:440px;margin:8px auto 0;"></p>
+      </div>
+
+      <div id="cashCodeBox" class="hidden" style="margin:0 auto 14px;max-width:300px;background:#f0f9ff;border:2px dashed #0284c7;border-radius:14px;padding:14px;text-align:center;">
+        <div style="font-size:0.78rem;font-weight:800;color:#0369a1;">SHOW THIS CASH CODE AT COUNTER</div>
+        <div id="cashCodeText" style="font-size:1.9rem;font-weight:900;letter-spacing:2px;color:#0c4a6e;margin-top:4px;">CASH-0000</div>
       </div>
 
       <div class="summary-box">
@@ -282,34 +297,6 @@
       <div class="btn-row" style="margin-top:14px;">
         <button type="button" class="btn btn-outline" id="btnCancelCrop2">Cancel</button>
         <button type="button" class="btn btn-success btn-grow" id="btnApplyCrop">Apply Crop &amp; Save</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Camera QR Scanner Modal -->
-  <div id="scannerModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="scannerModalTitle">
-    <div class="modal-card" style="max-width:460px;">
-      <div class="modal-header">
-        <div>
-          <h2 id="scannerModalTitle" style="font-size:1.05rem;font-weight:800;">Scan Shop QR Code</h2>
-          <div style="font-size:0.78rem;color:var(--text-muted);">Point camera at the shop counter QR code to view payment details.</div>
-        </div>
-        <button type="button" class="btn btn-outline btn-sm" id="btnCloseScanner">Close</button>
-      </div>
-
-      <div style="background:#0f172a;border-radius:12px;overflow:hidden;position:relative;aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;">
-        <video id="scannerVideo" autoplay playsinline muted style="width:100%;height:100%;object-fit:cover;"></video>
-        <div style="position:absolute;inset:18%;border:3px solid rgba(255,255,255,0.85);border-radius:16px;pointer-events:none;box-shadow:0 0 0 9999px rgba(15,23,42,0.4);"></div>
-      </div>
-
-      <div id="scannerStatus" class="notice notice-info" style="margin-top:12px;">
-        Starting camera... Point at the merchant QR code.
-      </div>
-      <div id="scannerResult" class="notice notice-success hidden" style="margin-top:8px;"></div>
-
-      <div class="btn-row" style="margin-top:12px;">
-        <button type="button" class="btn btn-outline" id="btnCancelScanner">Close</button>
-        <button type="button" class="btn btn-success btn-grow hidden" id="btnScannerConfirmPaid">I Have Paid — Submit</button>
       </div>
     </div>
   </div>
