@@ -305,6 +305,70 @@
       </div>
 
       <button type="button" class="btn btn-primary" id="btnSavePayment">Save Payment &amp; Security Settings</button>
+
+      <!-- PhonePe Business PG v2 Automatic Verification Section -->
+      <hr style="border:none;border-top:1px solid var(--border);margin:24px 0 18px;" />
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+        <div>
+          <h3 style="margin:0;font-size:1.05rem;font-weight:900;color:#5b21b6;">PhonePe Business PG (Automatic Payment &amp; Print)</h3>
+          <div style="font-size:0.82rem;color:var(--text-muted);">Connect your PhonePe Business Payment Gateway (v2) credentials so payments auto-verify and print instantly.</div>
+        </div>
+        <span class="badge badge-gray" id="ppStatusBadge">Not Configured</span>
+      </div>
+
+      <div class="toggle-row">
+        <div>
+          <div style="font-weight:800;font-size:0.9rem;">Enable PhonePe Business Auto-Verify</div>
+          <div style="font-size:0.78rem;color:var(--text-muted);">When ON, customers pay via PhonePe Checkout / UPI QR and the server automatically triggers printing upon verified payment.</div>
+        </div>
+        <label class="switch green">
+          <input type="checkbox" id="s_ppEnabled" />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="grid-2" style="margin-top:12px;">
+        <div class="field">
+          <label for="s_ppEnv">Environment</label>
+          <select id="s_ppEnv" class="select">
+            <option value="sandbox">Sandbox / Test (UAT)</option>
+            <option value="production">Production (Live Real Money)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="s_ppClientVersion">Client Version</label>
+          <input type="text" id="s_ppClientVersion" class="input" placeholder="1" value="1" />
+        </div>
+        <div class="field">
+          <label for="s_ppClientId">Client ID</label>
+          <input type="text" id="s_ppClientId" class="input" placeholder="From PhonePe Business Developer Settings" style="font-family:monospace;" />
+        </div>
+        <div class="field">
+          <label for="s_ppClientSecret">Client Secret <span id="ppSecretHint" style="font-weight:600;color:var(--success);"></span></label>
+          <input type="password" id="s_ppClientSecret" class="input" placeholder="Leave blank to keep existing" style="font-family:monospace;" />
+        </div>
+        <div class="field">
+          <label for="s_ppWebhookUser">Webhook Username (Optional / Recommended)</label>
+          <input type="text" id="s_ppWebhookUser" class="input" placeholder="Same as PhonePe Dashboard webhook username" />
+        </div>
+        <div class="field">
+          <label for="s_ppWebhookPass">Webhook Password <span id="ppWebhookHint" style="font-weight:600;color:var(--success);"></span></label>
+          <input type="password" id="s_ppWebhookPass" class="input" placeholder="Leave blank to keep existing" />
+        </div>
+      </div>
+
+      <div class="notice notice-info" style="font-size:0.82rem;margin-top:6px;">
+        <strong>PhonePe Webhook URL:</strong>
+        <code id="ppWebhookUrl" style="word-break:break-all;font-weight:700;"></code>
+        <br />Set this URL in PhonePe Business Dashboard → Developer Settings → Webhooks, and enable events <code>checkout.order.completed</code> and <code>checkout.order.failed</code>.
+      </div>
+
+      <div id="ppMetaInfo" class="notice notice-info hidden"></div>
+
+      <div class="btn-row">
+        <button type="button" class="btn btn-primary" id="btnSavePhonePe" style="background:#5f259f;border-color:#5f259f;">Save PhonePe Settings</button>
+        <button type="button" class="btn btn-outline" id="btnTestPhonePe">Test PhonePe Connection</button>
+      </div>
     </section>
 
     <!-- TAB 4.5: FIREBASE / CLOUD FIRESTORE -->
