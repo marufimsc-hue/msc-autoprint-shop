@@ -774,6 +774,23 @@
       }
     }
 
+    // Show manual UPI app buttons ONLY after shopkeeper clicks Approve -> Ask Payment
+    const showPayNow = j.status === 'approved_pay_now';
+    if ($('approvedPayNowBox')) {
+      $('approvedPayNowBox').classList.toggle('hidden', !showPayNow);
+      if (showPayNow && state.config && state.config.upiId) {
+        const pa = encodeURIComponent(state.config.upiId.trim());
+        const pn = encodeURIComponent((state.config.upiPayeeName || state.config.shopName || 'Print Shop').slice(0, 40));
+        const q = `pa=${pa}&pn=${pn}&cu=INR`;
+        $('apnAmount').textContent = fmtMoney(j.totalAmount);
+        $('apnAllApps').href = `upi://pay?${q}`;
+        $('apnPhonePe').href = `phonepe://pay?${q}`;
+        $('apnGPay').href = `tez://upi/pay?${q}`;
+        $('apnPaytm').href = `paytmmp://pay?${q}`;
+        $('apnBhim').href = `bhim://pay?${q}`;
+      }
+    }
+
     const circle = $('statusCircle');
     const spinner = $('statusSpinner');
     const glyph = $('statusGlyph');
@@ -785,6 +802,13 @@
     glyph.classList.add('hidden');
 
     switch (j.status) {
+      case 'approved_pay_now':
+        circle.classList.add('waiting');
+        glyph.classList.remove('hidden');
+        glyph.textContent = '₹';
+        title.textContent = 'Approved! Pay to Auto-Print';
+        msg.textContent = j.printMessage || 'Shopkeeper approved your document. Open your UPI app below, pay, and tap "I Have Paid" to print automatically!';
+        break;
       case 'awaiting_approval':
         circle.classList.add('waiting');
         spinner.classList.remove('hidden');
@@ -970,7 +994,31 @@
     if ($('btnPhonePePay')) {
       $('btnPhonePePay').addEventListener('click', startPhonePePayment);
     }
-    $('btnConfirmUpiPaid').addEventListener('click', () => submitPayment('upi'));
+    if ($('btnApprovedPaidPrint')) {
+      $('btnApprovedPaidPrint').addEventListener('click', async () => {
+        if (!state.job) return;
+        const btn = $('btnApprovedPaidPrint');
+        const orig = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = 'Starting Print...';
+        showError('');
+        try {
+          const res = await api(`/api/jobs/${state.job.id}/pay`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ method: 'upi', utrRef: '' })
+          });
+          state.job = res.job;
+          renderStatus(state.job);
+          subscribeJobStatus(state.job.id);
+        } catch (err) {
+          showError(err.message);
+          btn.disabled = false;
+          btn.textContent = orig;
+        }
+      });
+    }
+    if ($('btnConfirmUpiPaid')) $('btnConfirmUpiPaid').addEventListener('click', () => submitPayment('upi'));
     $('btnTestPay').addEventListener('click', () => submitPayment('test'));
     $('btnNewPrint').addEventListener('click', resetForNewPrint);
 
