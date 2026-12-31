@@ -258,6 +258,29 @@
         <div id="cashCodeText" style="font-size:1.9rem;font-weight:900;letter-spacing:2px;color:#0c4a6e;margin-top:4px;">CASH-0000</div>
       </div>
 
+      <!-- Unlocked AFTER Shopkeeper Approves (Manual App Open -> Auto Print after Pay) -->
+      <div id="approvedPayNowBox" class="pay-qr-box hidden" style="margin:0 auto 14px;border-color:#5f259f;background:#f5f3ff;">
+        <div style="font-weight:900;font-size:1.02rem;color:#5b21b6;margin-bottom:4px;">✅ Approved! Pay to Auto-Print</div>
+        <div style="font-size:0.82rem;color:#4c1d95;margin-bottom:10px;">
+          Open your UPI app, scan the counter QR, pay <strong id="apnAmount">₹5</strong>, then tap the green button below to print automatically!
+        </div>
+
+        <a href="#" id="apnAllApps" class="btn btn-primary btn-block" style="max-width:340px;margin:0 auto 8px;text-decoration:none;justify-content:center;font-weight:800;padding:12px 16px;">
+          Open UPI App to Pay
+        </a>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%;max-width:340px;margin:0 auto 10px;">
+          <a href="#" id="apnPhonePe" class="btn btn-sm" style="background:#5f259f;color:#fff;padding:10px;text-decoration:none;justify-content:center;font-weight:800;">PhonePe</a>
+          <a href="#" id="apnGPay" class="btn btn-sm" style="background:#1a73e8;color:#fff;padding:10px;text-decoration:none;justify-content:center;font-weight:800;">Google Pay</a>
+          <a href="#" id="apnPaytm" class="btn btn-sm" style="background:#00baf2;color:#0f172a;padding:10px;text-decoration:none;justify-content:center;font-weight:800;">Paytm</a>
+          <a href="#" id="apnBhim" class="btn btn-sm" style="background:#0f766e;color:#fff;padding:10px;text-decoration:none;justify-content:center;font-weight:800;">BHIM UPI</a>
+        </div>
+
+        <button type="button" class="btn btn-success btn-block" id="btnApprovedPaidPrint" style="max-width:340px;margin:8px auto 0;font-size:0.98rem;padding:13px;">
+          I Have Paid — Start Print Now
+        </button>
+      </div>
+
       <div class="summary-box">
         <div class="summary-row"><span>Printer</span><strong id="stPrinter">-</strong></div>
         <div class="summary-row"><span>Print Mode</span><strong id="stMode">-</strong></div>
