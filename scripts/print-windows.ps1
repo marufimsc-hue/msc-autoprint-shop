@@ -7,7 +7,10 @@ param(
     [string]$PrinterName = "",
     [int]$Copies = 1,
     [ValidateSet("bw", "color")]
-    [string]$ColorMode = "bw"
+    [string]$ColorMode = "bw",
+
+    [ValidateSet("fit", "actual_a4")]
+    [string]$FitMode = "fit"
 )
 
 $ErrorActionPreference = "Stop"
@@ -59,7 +62,8 @@ function Print-ImageSilent {
         [string]$PathToFile,
         [string]$TargetPrinter,
         [int]$NumCopies,
-        [bool]$UseColor
+        [bool]$UseColor,
+        [string]$ImageFitMode = "fit"
     )
 
     Add-Type -AssemblyName System.Drawing
@@ -74,12 +78,18 @@ function Print-ImageSilent {
         $doc.PrinterSettings.Copies = [int16]([Math]::Max(1, [Math]::Min(500, $NumCopies)))
         $doc.DefaultPageSettings.Color = $UseColor
         $doc.DefaultPageSettings.Landscape = ($img.Width -gt $img.Height)
-        $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(25, 25, 25, 25)
+        if ($ImageFitMode -eq "actual_a4") {
+            # Pre-composed 300 DPI A4 sheet (ID Card / Passport 1.2x1.5") already has safe white margins.
+            # Print across full PageBounds so physical CR80 & 1.2x1.5" dimensions come out TRUE-TO-SIZE!
+            $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
+        } else {
+            $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(25, 25, 25, 25)
+        }
         $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
 
         $doc.add_PrintPage({
             param($sender, $e)
-            $bounds = $e.MarginBounds
+            $bounds = if ($ImageFitMode -eq "actual_a4") { $e.PageBounds } else { $e.MarginBounds }
             $imgW = [double]$img.Width
             $imgH = [double]$img.Height
             $ratio = [Math]::Min($bounds.Width / $imgW, $bounds.Height / $imgH)
@@ -158,10 +168,11 @@ try {
             if ($ext -eq ".webp") {
                 throw "WebP direct printing is not supported by .NET Framework GDI+. Please upload JPG/PNG (the browser cropper automatically exports JPG/PNG)."
             }
-            Print-ImageSilent -PathToFile $FilePath -TargetPrinter $PrinterName -NumCopies $safeCopies -UseColor $useColor
+            Print-ImageSilent -PathToFile $FilePath -TargetPrinter $PrinterName -NumCopies $safeCopies -UseColor $useColor -ImageFitMode $FitMode
             Write-JsonResult ([PSCustomObject]@{
                 ok      = $true
                 method  = "gdi_image"
+                fitMode = $FitMode
                 printer = $PrinterName
                 copies  = $safeCopies
                 color   = $useColor
