@@ -7,10 +7,7 @@ param(
     [string]$PrinterName = "",
     [int]$Copies = 1,
     [ValidateSet("bw", "color")]
-    [string]$ColorMode = "bw",
-
-    [ValidateSet("fit", "actual_a4")]
-    [string]$FitMode = "fit"
+    [string]$ColorMode = "bw"
 )
 
 $ErrorActionPreference = "Stop"
@@ -41,6 +38,50 @@ function Get-InstalledPrinterList {
     return $list
 }
 
+function Test-IsVirtualPrinter([string]$Name) {
+    return ($Name -match '^(Fax|OneNote|Microsoft XPS|Microsoft Print to PDF|Master PDF Editor|AnyDesk Printer)')
+}
+
+function Resolve-TargetPrinter([string]$RequestedPrinter) {
+    Add-Type -AssemblyName System.Drawing
+    $installed = @([System.Drawing.Printing.PrinterSettings]::InstalledPrinters | ForEach-Object { [string]$_ })
+    if ($installed.Count -eq 0) {
+        throw "No Windows printers are installed on this PC."
+    }
+
+    $req = ([string]$RequestedPrinter).Trim()
+    $isPlaceholder = (-not $req) -or ($req -match '^(Default\s*Printer|Default\s*Shop\s*Printer|Default)$')
+
+    if (-not $isPlaceholder) {
+        foreach ($p in $installed) {
+            if ($p.Equals($req, [System.StringComparison]::OrdinalIgnoreCase)) {
+                return $p
+            }
+        }
+        $avail = $installed -join ", "
+        throw "Printer '$req' is not installed on this PC. Available printers: $avail"
+    }
+
+    $winDefault = ""
+    try {
+        $ps = New-Object System.Drawing.Printing.PrinterSettings
+        $winDefault = [string]$ps.PrinterName
+    } catch {}
+
+    if ($winDefault -and ($installed -contains $winDefault) -and (-not (Test-IsVirtualPrinter $winDefault))) {
+        return $winDefault
+    }
+    foreach ($p in $installed) {
+        if (-not (Test-IsVirtualPrinter $p)) {
+            return $p
+        }
+    }
+    if ($winDefault -and ($installed -contains $winDefault)) {
+        return $winDefault
+    }
+    return $installed[0]
+}
+
 function Find-SumatraPdf {
     $candidates = @(
         "C:\Program Files\SumatraPDF\SumatraPDF.exe",
@@ -62,8 +103,7 @@ function Print-ImageSilent {
         [string]$PathToFile,
         [string]$TargetPrinter,
         [int]$NumCopies,
-        [bool]$UseColor,
-        [string]$ImageFitMode = "fit"
+        [bool]$UseColor
     )
 
     Add-Type -AssemblyName System.Drawing
@@ -78,18 +118,12 @@ function Print-ImageSilent {
         $doc.PrinterSettings.Copies = [int16]([Math]::Max(1, [Math]::Min(500, $NumCopies)))
         $doc.DefaultPageSettings.Color = $UseColor
         $doc.DefaultPageSettings.Landscape = ($img.Width -gt $img.Height)
-        if ($ImageFitMode -eq "actual_a4") {
-            # Pre-composed 300 DPI A4 sheet (ID Card / Passport 1.2x1.5") already has safe white margins.
-            # Print across full PageBounds so physical CR80 & 1.2x1.5" dimensions come out TRUE-TO-SIZE!
-            $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
-        } else {
-            $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(25, 25, 25, 25)
-        }
+        $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(25, 25, 25, 25)
         $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
 
         $doc.add_PrintPage({
             param($sender, $e)
-            $bounds = if ($ImageFitMode -eq "actual_a4") { $e.PageBounds } else { $e.MarginBounds }
+            $bounds = $e.MarginBounds
             $imgW = [double]$img.Width
             $imgH = [double]$img.Height
             $ratio = [Math]::Min($bounds.Width / $imgW, $bounds.Height / $imgH)
@@ -154,11 +188,7 @@ try {
         if (-not $FilePath -or -not (Test-Path -LiteralPath $FilePath)) {
             throw "File not found: $FilePath"
         }
-        if (-not $PrinterName) {
-            Add-Type -AssemblyName System.Drawing
-            $ps = New-Object System.Drawing.Printing.PrinterSettings
-            $PrinterName = $ps.PrinterName
-        }
+        $PrinterName = Resolve-TargetPrinter -RequestedPrinter $PrinterName
 
         $ext = [System.IO.Path]::GetExtension($FilePath).ToLowerInvariant()
         $useColor = ($ColorMode -eq "color")
@@ -168,11 +198,10 @@ try {
             if ($ext -eq ".webp") {
                 throw "WebP direct printing is not supported by .NET Framework GDI+. Please upload JPG/PNG (the browser cropper automatically exports JPG/PNG)."
             }
-            Print-ImageSilent -PathToFile $FilePath -TargetPrinter $PrinterName -NumCopies $safeCopies -UseColor $useColor -ImageFitMode $FitMode
+            Print-ImageSilent -PathToFile $FilePath -TargetPrinter $PrinterName -NumCopies $safeCopies -UseColor $useColor
             Write-JsonResult ([PSCustomObject]@{
                 ok      = $true
                 method  = "gdi_image"
-                fitMode = $FitMode
                 printer = $PrinterName
                 copies  = $safeCopies
                 color   = $useColor
