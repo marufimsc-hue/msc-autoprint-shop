@@ -6,13 +6,33 @@
     job: null,
     accessToken: '',
     currentStep: 1,
+    serviceType: 'a4', // 'a4' | 'id_card' | 'passport'
     selectedMode: 'bw',
     copies: 1,
     editingPageId: null,
+    editingTarget: 'a4_page', // 'a4_page' | 'id_front' | 'id_back' | 'passport'
     cropper: null,
     sse: null,
     pollTimer: null,
-    currentUpiUrl: ''
+    currentUpiUrl: '',
+    // Local working images for ID Card & Passport A4 composition
+    idCard: {
+      frontRawUrl: '',
+      frontUrl: '',
+      frontImg: null,
+      backRawUrl: '',
+      backUrl: '',
+      backImg: null,
+      layout: 'vertical', // 'vertical' | 'horizontal'
+      showBorder: true
+    },
+    passport: {
+      rawUrl: '',
+      url: '',
+      img: null,
+      count: 8,
+      showBorder: true
+    }
   };
 
   // Shortcuts
@@ -144,8 +164,251 @@
   }
 
   function getTotalPages() {
+    if (state.serviceType === 'id_card' || state.serviceType === 'passport') {
+      return 1; // Always composed onto 1 print-ready A4 sheet
+    }
     if (!state.job || !state.job.pages) return 0;
     return state.job.pages.reduce((sum, p) => sum + (p.pageCount || 1), 0);
+  }
+
+  function updateStep2ButtonState() {
+    let ready = false;
+    if (state.serviceType === 'a4') {
+      ready = Boolean(state.job && state.job.pages && state.job.pages.length > 0);
+    } else if (state.serviceType === 'id_card') {
+      ready = Boolean(state.idCard.frontImg || state.idCard.backImg);
+    } else if (state.serviceType === 'passport') {
+      ready = Boolean(state.passport.img);
+    }
+    $('btnToStep2').disabled = !ready;
+  }
+
+  function selectServiceType(type) {
+    if (!['a4', 'id_card', 'passport'].includes(type)) return;
+    state.serviceType = type;
+    showError('');
+
+    ['svcA4', 'svcIdCard', 'svcPassport'].forEach(id => {
+      const el = $(id);
+      if (el) el.classList.toggle('selected', el.dataset.service === type);
+    });
+
+    $('workspaceA4').classList.toggle('hidden', type !== 'a4');
+    $('workspaceIdCard').classList.toggle('hidden', type !== 'id_card');
+    $('workspacePassport').classList.toggle('hidden', type !== 'passport');
+
+    if (type === 'id_card') {
+      renderIdCardPreview();
+    } else if (type === 'passport') {
+      // Passport photos are almost always printed in Color — auto-switch if supported
+      if (!$('modeColor').classList.contains('disabled')) {
+        state.selectedMode = 'color';
+        updateModeCards();
+      }
+      renderPassportPreview();
+    }
+
+    updateStep2ButtonState();
+    updatePricingUI();
+  }
+
+  function renderIdCardPreview() {
+    const c = $('idCardPreviewCanvas');
+    if (!c || !window.SheetComposer) return;
+    window.SheetComposer.renderIdCardToCanvas(c, {
+      frontImg: state.idCard.frontImg,
+      backImg: state.idCard.backImg,
+      layout: state.idCard.layout,
+      showBorder: state.idCard.showBorder
+    });
+  }
+
+  function renderPassportPreview() {
+    const c = $('passportPreviewCanvas');
+    if (!c || !window.SheetComposer) return;
+    window.SheetComposer.renderPassportToCanvas(c, {
+      photoImg: state.passport.img,
+      count: state.passport.count,
+      showBorder: state.passport.showBorder
+    });
+    const lbl = $('passportPreviewLabel');
+    if (lbl) {
+      lbl.textContent = `Live A4 Sheet Preview (${state.passport.count} Photos • 1.2 × 1.5 in each)`;
+    }
+  }
+
+  function updateIdSlotUI(side) {
+    const isFront = side === 'front';
+    const url = isFront ? state.idCard.frontUrl : state.idCard.backUrl;
+    const slot = $(isFront ? 'idFrontSlot' : 'idBackSlot');
+    const prev = $(isFront ? 'idFrontPreview' : 'idBackPreview');
+    const acts = $(isFront ? 'idFrontActions' : 'idBackActions');
+    slot.classList.toggle('has-file', Boolean(url));
+    acts.classList.toggle('hidden', !url);
+    prev.innerHTML = '';
+    if (url) {
+      const img = document.createElement('img');
+      img.src = url;
+      img.alt = isFront ? 'ID Front' : 'ID Back';
+      img.style.cursor = 'pointer';
+      img.addEventListener('click', () => openSlotCropper(isFront ? 'id_front' : 'id_back'));
+      prev.appendChild(img);
+    } else {
+      prev.textContent = 'No image uploaded';
+    }
+    renderIdCardPreview();
+    updateStep2ButtonState();
+  }
+
+  function updatePassportUI() {
+    const url = state.passport.url;
+    const slot = $('passportSlot');
+    const prev = $('passportPreview');
+    const acts = $('passportActions');
+    slot.classList.toggle('has-file', Boolean(url));
+    acts.classList.toggle('hidden', !url);
+    prev.innerHTML = '';
+    if (url) {
+      const img = document.createElement('img');
+      img.src = url;
+      img.alt = 'Passport Photo';
+      img.style.cursor = 'pointer';
+      img.addEventListener('click', () => openSlotCropper('passport'));
+      prev.appendChild(img);
+    } else {
+      prev.innerHTML = '1.2 × 1.5 in<br/>No photo';
+    }
+    renderPassportPreview();
+    updateStep2ButtonState();
+  }
+
+  async function handleSlotFilePicked(target, file) {
+    if (!file) return;
+    showError('');
+    try {
+      let url = '';
+      if (file.type === 'image/webp' || file.name.toLowerCase().endsWith('.webp')) {
+        const jpgBlob = await convertImageFileToJpeg(file);
+        url = URL.createObjectURL(jpgBlob);
+      } else {
+        url = URL.createObjectURL(file);
+      }
+      const img = await window.SheetComposer.loadImg(url);
+      if (target === 'id_front') {
+        if (state.idCard.frontRawUrl) URL.revokeObjectURL(state.idCard.frontRawUrl);
+        if (state.idCard.frontUrl && state.idCard.frontUrl !== state.idCard.frontRawUrl) URL.revokeObjectURL(state.idCard.frontUrl);
+        state.idCard.frontRawUrl = url;
+        state.idCard.frontUrl = url;
+        state.idCard.frontImg = img;
+        updateIdSlotUI('front');
+        openSlotCropper('id_front');
+      } else if (target === 'id_back') {
+        if (state.idCard.backRawUrl) URL.revokeObjectURL(state.idCard.backRawUrl);
+        if (state.idCard.backUrl && state.idCard.backUrl !== state.idCard.backRawUrl) URL.revokeObjectURL(state.idCard.backUrl);
+        state.idCard.backRawUrl = url;
+        state.idCard.backUrl = url;
+        state.idCard.backImg = img;
+        updateIdSlotUI('back');
+        openSlotCropper('id_back');
+      } else if (target === 'passport') {
+        if (state.passport.rawUrl) URL.revokeObjectURL(state.passport.rawUrl);
+        if (state.passport.url && state.passport.url !== state.passport.rawUrl) URL.revokeObjectURL(state.passport.url);
+        state.passport.rawUrl = url;
+        state.passport.url = url;
+        state.passport.img = img;
+        updatePassportUI();
+        // Auto-open strictly locked 1.2 × 1.5 in cropper right away!
+        openSlotCropper('passport');
+      }
+    } catch (err) {
+      showError(err.message);
+    }
+  }
+
+  function removeSlotFile(target) {
+    if (target === 'id_front') {
+      if (state.idCard.frontRawUrl) URL.revokeObjectURL(state.idCard.frontRawUrl);
+      if (state.idCard.frontUrl && state.idCard.frontUrl !== state.idCard.frontRawUrl) URL.revokeObjectURL(state.idCard.frontUrl);
+      state.idCard.frontRawUrl = '';
+      state.idCard.frontUrl = '';
+      state.idCard.frontImg = null;
+      updateIdSlotUI('front');
+    } else if (target === 'id_back') {
+      if (state.idCard.backRawUrl) URL.revokeObjectURL(state.idCard.backRawUrl);
+      if (state.idCard.backUrl && state.idCard.backUrl !== state.idCard.backRawUrl) URL.revokeObjectURL(state.idCard.backUrl);
+      state.idCard.backRawUrl = '';
+      state.idCard.backUrl = '';
+      state.idCard.backImg = null;
+      updateIdSlotUI('back');
+    } else if (target === 'passport') {
+      if (state.passport.rawUrl) URL.revokeObjectURL(state.passport.rawUrl);
+      if (state.passport.url && state.passport.url !== state.passport.rawUrl) URL.revokeObjectURL(state.passport.url);
+      state.passport.rawUrl = '';
+      state.passport.url = '';
+      state.passport.img = null;
+      updatePassportUI();
+    }
+  }
+
+  async function uploadComposedSheetAndProceed() {
+    const prog = $('composeProgress');
+    const btn = $('btnToStep2');
+    btn.disabled = true;
+    prog.classList.remove('hidden');
+    prog.textContent = state.serviceType === 'passport'
+      ? `Generating ${state.passport.count} Passport Photos (1.2 × 1.5 in) on A4...`
+      : 'Generating ID Card A4 Print Sheet...';
+    showError('');
+
+    try {
+      await ensureDraftJob();
+
+      // Clear any previous pages in this draft job so switching layouts replaces cleanly
+      const oldPages = (state.job.pages || []).slice();
+      for (const old of oldPages) {
+        const dRes = await api(`/api/jobs/${state.job.id}/files/${old.id}`, { method: 'DELETE' });
+        state.job = dRes.job;
+      }
+
+      const offCanvas = document.createElement('canvas');
+      let fileName = 'document_a4.jpg';
+      if (state.serviceType === 'id_card') {
+        window.SheetComposer.renderIdCardToCanvas(offCanvas, {
+          frontImg: state.idCard.frontImg,
+          backImg: state.idCard.backImg,
+          layout: state.idCard.layout,
+          showBorder: state.idCard.showBorder
+        });
+        fileName = `id_card_${state.idCard.layout}_a4.jpg`;
+      } else if (state.serviceType === 'passport') {
+        window.SheetComposer.renderPassportToCanvas(offCanvas, {
+          photoImg: state.passport.img,
+          count: state.passport.count,
+          showBorder: state.passport.showBorder
+        });
+        fileName = `passport_1.2x1.5_${state.passport.count}_a4.jpg`;
+      }
+
+      const blob = await window.SheetComposer.canvasToJpegBlob(offCanvas, 0.93);
+      const upRes = await api(`/api/jobs/${state.job.id}/files`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'image/jpeg',
+          'X-File-Name': encodeURIComponent(fileName),
+          'X-Page-Count': '1'
+        },
+        body: blob
+      });
+      state.job = upRes.job;
+      prog.classList.add('hidden');
+      updatePricingUI();
+      goToStep(2);
+    } catch (err) {
+      prog.classList.add('hidden');
+      showError(err.message);
+    } finally {
+      updateStep2ButtonState();
+    }
   }
 
   function updatePricingUI() {
@@ -174,7 +437,7 @@
     const list = $('fileList');
     list.innerHTML = '';
     const pages = (state.job && state.job.pages) || [];
-    $('btnToStep2').disabled = pages.length === 0;
+    updateStep2ButtonState();
 
     for (const p of pages) {
       const card = document.createElement('div');
@@ -367,19 +630,82 @@
   }
 
   // -------------------------------------------------------------------------
-  // Crop & Rotate Modal
+  // Crop & Rotate Modal (A4 Document, ID Card Front/Back, Locked Passport)
   // -------------------------------------------------------------------------
+  function configureCropModalUI(target) {
+    const chipsWrap = $('aspectChips');
+    const lockBadge = $('cropLockBadge');
+    const titleEl = $('cropModalTitle');
+    if (target === 'passport') {
+      // Strictly locked 1.2 × 1.5 in — NO freehand chips allowed!
+      titleEl.textContent = 'Crop Passport Photo (1.2 × 1.5 in)';
+      chipsWrap.classList.add('hidden');
+      lockBadge.classList.remove('hidden');
+    } else if (target === 'id_front' || target === 'id_back') {
+      titleEl.textContent = target === 'id_front' ? 'Crop ID Card — Front Side' : 'Crop ID Card — Back Side';
+      chipsWrap.classList.remove('hidden');
+      lockBadge.classList.add('hidden');
+      document.querySelectorAll('#aspectChips .chip').forEach(c => {
+        c.classList.toggle('active', c.dataset.aspect === '1.586');
+      });
+    } else {
+      titleEl.textContent = 'Crop & Rotate Document';
+      chipsWrap.classList.remove('hidden');
+      lockBadge.classList.add('hidden');
+      document.querySelectorAll('#aspectChips .chip').forEach(c => {
+        c.classList.toggle('active', !c.dataset.aspect);
+      });
+    }
+  }
+
   async function openCropper(page) {
+    state.editingTarget = 'a4_page';
     state.editingPageId = page.id;
     $('cropModal').classList.remove('hidden');
     if (!state.cropper) {
       state.cropper = new window.DocCropper($('cropCanvas'));
     }
-    // Reset active aspect chip to Free
-    document.querySelectorAll('#aspectChips .chip').forEach(c => c.classList.toggle('active', !c.dataset.aspect));
-    state.cropper.aspectRatio = null;
+    configureCropModalUI('a4_page');
     try {
-      await state.cropper.loadImage(window.apiUrl(page.previewUrl) + '&v=' + Date.now());
+      await state.cropper.loadImage(window.apiUrl(page.previewUrl) + '&v=' + Date.now(), {
+        aspectRatio: null,
+        lockAspect: false,
+        guideType: null
+      });
+    } catch (err) {
+      closeCropper();
+      showError(err.message);
+    }
+  }
+
+  async function openSlotCropper(target) {
+    const srcUrl = target === 'id_front'
+      ? state.idCard.frontRawUrl
+      : (target === 'id_back' ? state.idCard.backRawUrl : state.passport.rawUrl);
+    if (!srcUrl) return;
+
+    state.editingTarget = target;
+    state.editingPageId = null;
+    $('cropModal').classList.remove('hidden');
+    if (!state.cropper) {
+      state.cropper = new window.DocCropper($('cropCanvas'));
+    }
+    configureCropModalUI(target);
+
+    try {
+      if (target === 'passport') {
+        await state.cropper.loadImage(srcUrl, {
+          aspectRatio: window.SheetComposer.PASSPORT_ASPECT, // Exactly 1.2 / 1.5 = 0.8
+          lockAspect: true,
+          guideType: 'passport'
+        });
+      } else {
+        await state.cropper.loadImage(srcUrl, {
+          aspectRatio: window.SheetComposer.ID_ASPECT, // ~1.586 CR80 standard
+          lockAspect: false,
+          guideType: 'id'
+        });
+      }
     } catch (err) {
       closeCropper();
       showError(err.message);
@@ -389,24 +715,61 @@
   function closeCropper() {
     $('cropModal').classList.add('hidden');
     state.editingPageId = null;
+    state.editingTarget = 'a4_page';
   }
 
   async function applyCropAndSave() {
-    if (!state.cropper || !state.editingPageId || !state.job) return;
+    if (!state.cropper) return;
     const btn = $('btnApplyCrop');
     btn.disabled = true;
     btn.textContent = 'Saving...';
     try {
-      const blob = await state.cropper.exportBlob(2400, 0.92);
-      const res = await api(`/api/jobs/${state.job.id}/files/${state.editingPageId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'image/jpeg' },
-        body: blob
-      });
-      state.job = res.job;
-      closeCropper();
-      renderFiles();
-      showToast('Crop & rotation saved!');
+      if (state.editingTarget === 'passport') {
+        // Export exact 1.2 : 1.5 ratio at crisp 720 × 900 px (600 DPI equivalent)
+        const blob = await state.cropper.exportBlob(900, 0.94, { width: 720, height: 900 });
+        const url = URL.createObjectURL(blob);
+        const img = await window.SheetComposer.loadImg(url);
+        if (state.passport.url && state.passport.url !== state.passport.rawUrl) {
+          URL.revokeObjectURL(state.passport.url);
+        }
+        state.passport.url = url;
+        state.passport.img = img;
+        closeCropper();
+        updatePassportUI();
+        showToast('Passport crop saved (1.2 × 1.5 in locked)!');
+      } else if (state.editingTarget === 'id_front' || state.editingTarget === 'id_back') {
+        const isFront = state.editingTarget === 'id_front';
+        const blob = await state.cropper.exportBlob(1600, 0.93);
+        const url = URL.createObjectURL(blob);
+        const img = await window.SheetComposer.loadImg(url);
+        const oldUrl = isFront ? state.idCard.frontUrl : state.idCard.backUrl;
+        const rawUrl = isFront ? state.idCard.frontRawUrl : state.idCard.backRawUrl;
+        if (oldUrl && oldUrl !== rawUrl) URL.revokeObjectURL(oldUrl);
+        if (isFront) {
+          state.idCard.frontUrl = url;
+          state.idCard.frontImg = img;
+          closeCropper();
+          updateIdSlotUI('front');
+        } else {
+          state.idCard.backUrl = url;
+          state.idCard.backImg = img;
+          closeCropper();
+          updateIdSlotUI('back');
+        }
+        showToast(`ID Card ${isFront ? 'Front' : 'Back'} saved!`);
+      } else {
+        if (!state.editingPageId || !state.job) return;
+        const blob = await state.cropper.exportBlob(2400, 0.92);
+        const res = await api(`/api/jobs/${state.job.id}/files/${state.editingPageId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'image/jpeg' },
+          body: blob
+        });
+        state.job = res.job;
+        closeCropper();
+        renderFiles();
+        showToast('Crop & rotation saved!');
+      }
     } catch (err) {
       showError(err.message);
     } finally {
@@ -429,6 +792,11 @@
     btn.disabled = true;
     btn.textContent = 'Preparing...';
     try {
+      const layoutMeta = state.serviceType === 'id_card'
+        ? { layout: state.idCard.layout, hasFront: Boolean(state.idCard.frontImg), hasBack: Boolean(state.idCard.backImg) }
+        : (state.serviceType === 'passport'
+          ? { sizeIn: '1.2x1.5', count: state.passport.count }
+          : null);
       const res = await api(`/api/jobs/${state.job.id}/settings`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -436,7 +804,9 @@
           printer: $('printerSelect').value,
           colorMode: state.selectedMode,
           copies,
-          customerNote: $('customerNote').value.trim()
+          customerNote: $('customerNote').value.trim(),
+          serviceType: state.serviceType,
+          layoutMeta
         })
       });
       state.job = res.job;
@@ -897,12 +1267,16 @@
     state.job = null;
     state.accessToken = '';
     $('fileList').innerHTML = '';
-    $('btnToStep2').disabled = true;
+    removeSlotFile('id_front');
+    removeSlotFile('id_back');
+    removeSlotFile('passport');
+    state.serviceType = 'a4';
     $('customerNote').value = '';
     $('utrInput').value = '';
     $('copiesInput').value = state.config ? (state.config.defaultCopies || 1) : 1;
     state.selectedMode = state.config && state.config.defaultColorMode === 'color' ? 'color' : 'bw';
     updateModeCards();
+    selectServiceType('a4');
     updatePricingUI();
     goToStep(1);
     loadConfig().catch(() => {});
@@ -912,6 +1286,61 @@
   // Event Binding
   // -------------------------------------------------------------------------
   function bindEvents() {
+    // 3 Service Mode selector cards
+    ['svcA4', 'svcIdCard', 'svcPassport'].forEach(id => {
+      const el = $(id);
+      if (el) el.addEventListener('click', () => selectServiceType(el.dataset.service));
+    });
+
+    // ID Card Front & Back slots
+    $('btnIdFrontPick').addEventListener('click', () => $('idFrontInput').click());
+    $('btnIdFrontCam').addEventListener('click', () => $('idFrontCamInput').click());
+    $('btnIdBackPick').addEventListener('click', () => $('idBackInput').click());
+    $('btnIdBackCam').addEventListener('click', () => $('idBackCamInput').click());
+    $('idFrontInput').addEventListener('change', e => { handleSlotFilePicked('id_front', e.target.files[0]); e.target.value = ''; });
+    $('idFrontCamInput').addEventListener('change', e => { handleSlotFilePicked('id_front', e.target.files[0]); e.target.value = ''; });
+    $('idBackInput').addEventListener('change', e => { handleSlotFilePicked('id_back', e.target.files[0]); e.target.value = ''; });
+    $('idBackCamInput').addEventListener('change', e => { handleSlotFilePicked('id_back', e.target.files[0]); e.target.value = ''; });
+    $('btnIdFrontCrop').addEventListener('click', () => openSlotCropper('id_front'));
+    $('btnIdBackCrop').addEventListener('click', () => openSlotCropper('id_back'));
+    $('btnIdFrontRemove').addEventListener('click', () => removeSlotFile('id_front'));
+    $('btnIdBackRemove').addEventListener('click', () => removeSlotFile('id_back'));
+
+    ['btnIdLayoutVertical', 'btnIdLayoutHorizontal'].forEach(id => {
+      const el = $(id);
+      el.addEventListener('click', () => {
+        state.idCard.layout = el.dataset.layout;
+        $('btnIdLayoutVertical').classList.toggle('active', state.idCard.layout === 'vertical');
+        $('btnIdLayoutHorizontal').classList.toggle('active', state.idCard.layout === 'horizontal');
+        renderIdCardPreview();
+      });
+    });
+    $('chkIdBorder').addEventListener('change', e => {
+      state.idCard.showBorder = e.target.checked;
+      renderIdCardPreview();
+    });
+
+    // Passport Photo slot (strictly locked 1.2 × 1.5 in)
+    $('btnPassportPick').addEventListener('click', () => $('passportInput').click());
+    $('btnPassportCam').addEventListener('click', () => $('passportCamInput').click());
+    $('passportInput').addEventListener('change', e => { handleSlotFilePicked('passport', e.target.files[0]); e.target.value = ''; });
+    $('passportCamInput').addEventListener('change', e => { handleSlotFilePicked('passport', e.target.files[0]); e.target.value = ''; });
+    $('btnPassportCrop').addEventListener('click', () => openSlotCropper('passport'));
+    $('btnPassportRemove').addEventListener('click', () => removeSlotFile('passport'));
+
+    document.querySelectorAll('#passportCountChips .count-chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        document.querySelectorAll('#passportCountChips .count-chip').forEach(c => c.classList.remove('active'));
+        chip.classList.add('active');
+        state.passport.count = parseInt(chip.dataset.count, 10) || 8;
+        renderPassportPreview();
+      });
+    });
+    $('chkPassportBorder').addEventListener('change', e => {
+      state.passport.showBorder = e.target.checked;
+      renderPassportPreview();
+    });
+
     $('btnPickFiles').addEventListener('click', () => $('fileInput').click());
     $('btnTakePhoto').addEventListener('click', () => $('cameraInput').click());
 
@@ -934,8 +1363,12 @@
     });
 
     $('btnToStep2').addEventListener('click', () => {
-      updatePricingUI();
-      goToStep(2);
+      if (state.serviceType === 'id_card' || state.serviceType === 'passport') {
+        uploadComposedSheetAndProceed();
+      } else {
+        updatePricingUI();
+        goToStep(2);
+      }
     });
     $('btnBackTo1').addEventListener('click', () => goToStep(1));
     $('btnBackTo2').addEventListener('click', () => goToStep(2));
@@ -1027,10 +1460,11 @@
 
     document.querySelectorAll('#aspectChips .chip').forEach(chip => {
       chip.addEventListener('click', () => {
+        if (state.editingTarget === 'passport') return; // Strictly locked in passport mode!
         document.querySelectorAll('#aspectChips .chip').forEach(c => c.classList.remove('active'));
         chip.classList.add('active');
         const ratio = chip.dataset.aspect ? parseFloat(chip.dataset.aspect) : null;
-        if (state.cropper) state.cropper.setAspect(ratio);
+        if (state.cropper) state.cropper.setAspect(ratio, { lockAspect: Boolean(ratio) });
       });
     });
   }

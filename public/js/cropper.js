@@ -2,6 +2,8 @@
  * Touch-friendly HTML5 Canvas Document Cropper & Rotator.
  * Supports mouse & phone touch gestures, drag corners to resize, drag center to move,
  * 90-degree Left/Right rotation, aspect ratio presets (Free, A4, ID Card, Passport),
+ * strict aspect-ratio locking (zero distortion for 1.2×1.5" Passport photos!),
+ * subtle head/shoulders alignment guide in Passport mode,
  * and high-resolution JPEG export ready for silent Windows printing.
  */
 (function (global) {
@@ -13,7 +15,9 @@
       this.ctx = canvas.getContext('2d');
       this.sourceImg = null;
       this.rotation = 0; // 0, 90, 180, 270
-      this.aspectRatio = null; // null = free, or width/height
+      this.aspectRatio = null; // null = free, or width/height in actual image pixels
+      this.lockAspect = false; // true = never allow freehand distortion
+      this.guideType = null; // 'passport' | 'id' | null
       // Crop rect in normalized [0..1] coordinates of rotated image
       this.crop = { x: 0.03, y: 0.03, w: 0.94, h: 0.94 };
       // Display transform cache
@@ -23,13 +27,22 @@
       this._bindEvents();
     }
 
-    loadImage(src) {
+    loadImage(src, opts = {}) {
       return new Promise((resolve, reject) => {
         const img = new Image();
         img.crossOrigin = 'anonymous';
         img.onload = () => {
           this.sourceImg = img;
           this.rotation = 0;
+          if (opts.aspectRatio !== undefined) {
+            this.aspectRatio = opts.aspectRatio || null;
+          }
+          if (opts.lockAspect !== undefined) {
+            this.lockAspect = Boolean(opts.lockAspect);
+          }
+          if (opts.guideType !== undefined) {
+            this.guideType = opts.guideType || null;
+          }
           this.resetCrop();
           this.render();
           resolve();
@@ -55,7 +68,18 @@
     }
 
     resetCrop() {
-      this.crop = { x: 0, y: 0, w: 1, h: 1 };
+      if (this.aspectRatio) {
+        this.applyAspect(this.aspectRatio);
+      } else {
+        this.crop = { x: 0, y: 0, w: 1, h: 1 };
+        this.render();
+      }
+    }
+
+    setAspect(ratio, opts = {}) {
+      this.aspectRatio = ratio || null;
+      if (opts.lockAspect !== undefined) this.lockAspect = Boolean(opts.lockAspect);
+      if (opts.guideType !== undefined) this.guideType = opts.guideType || null;
       if (this.aspectRatio) {
         this.applyAspect(this.aspectRatio);
       } else {
@@ -63,28 +87,23 @@
       }
     }
 
-    setAspect(ratio) {
-      this.aspectRatio = ratio || null;
-      if (this.aspectRatio) {
-        this.applyAspect(this.aspectRatio);
-      }
-      this.render();
-    }
-
     applyAspect(ratio) {
       const sz = this.getRotatedSize();
       const imgRatio = sz.w / sz.h;
-      let w = 0.92;
+      const fill = 0.92;
+      let w = fill;
       let h = (w * imgRatio) / ratio;
-      if (h > 0.92) {
-        h = 0.92;
+      if (h > fill) {
+        h = fill;
         w = (h * ratio) / imgRatio;
       }
+      w = Math.max(0.05, Math.min(1, w));
+      h = Math.max(0.05, Math.min(1, h));
       this.crop = {
         x: (1 - w) / 2,
         y: (1 - h) / 2,
-        w: Math.max(0.1, Math.min(1, w)),
-        h: Math.max(0.1, Math.min(1, h))
+        w,
+        h
       };
       this.render();
     }
@@ -142,19 +161,19 @@
       const ch = this.crop.h * drawH;
 
       // Darken outer region
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.62)';
-      ctx.fillRect(ox, oy, drawW, cy - oy);
-      ctx.fillRect(ox, cy + ch, drawW, oy + drawH - (cy + ch));
-      ctx.fillRect(ox, cy, cx - ox, ch);
-      ctx.fillRect(cx + cw, cy, ox + drawW - (cx + cw), ch);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
+      ctx.fillRect(ox, oy, drawW, Math.max(0, cy - oy));
+      ctx.fillRect(ox, cy + ch, drawW, Math.max(0, oy + drawH - (cy + ch)));
+      ctx.fillRect(ox, cy, Math.max(0, cx - ox), ch);
+      ctx.fillRect(cx + cw, cy, Math.max(0, ox + drawW - (cx + cw)), ch);
 
-      // Crop border
-      ctx.strokeStyle = '#3b82f6';
+      // Crop border (amber/green highlight when strictly locked so user sees lock clearly)
+      ctx.strokeStyle = this.guideType === 'passport' ? '#10b981' : '#3b82f6';
       ctx.lineWidth = 2.5;
       ctx.strokeRect(cx, cy, cw, ch);
 
       // Rule of thirds guide lines
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(cx + cw / 3, cy);
@@ -166,6 +185,30 @@
       ctx.moveTo(cx, cy + (2 * ch) / 3);
       ctx.lineTo(cx + cw, cy + (2 * ch) / 3);
       ctx.stroke();
+
+      // Passport head & shoulders guide overlay
+      if (this.guideType === 'passport') {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(16, 185, 129, 0.85)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([5, 4]);
+        // Center vertical symmetry line
+        ctx.beginPath();
+        ctx.moveTo(cx + cw / 2, cy + ch * 0.08);
+        ctx.lineTo(cx + cw / 2, cy + ch * 0.92);
+        ctx.stroke();
+        // Face oval guide
+        ctx.beginPath();
+        ctx.ellipse(cx + cw / 2, cy + ch * 0.42, cw * 0.27, ch * 0.26, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        // Shoulder guideline
+        ctx.beginPath();
+        ctx.moveTo(cx + cw * 0.12, cy + ch * 0.84);
+        ctx.quadraticCurveTo(cx + cw / 2, cy + ch * 0.69, cx + cw * 0.88, cy + ch * 0.84);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
 
       // Corner L-handles (large and crisp for touch!)
       const handles = [
@@ -202,7 +245,7 @@
       const cy = r.y + this.crop.y * r.h;
       const cw = this.crop.w * r.w;
       const ch = this.crop.h * r.h;
-      const tol = 28;
+      const tol = 30;
 
       if (Math.hypot(px - cx, py - cy) < tol) return 'nw';
       if (Math.hypot(px - (cx + cw), py - cy) < tol) return 'ne';
@@ -235,45 +278,66 @@
       const dy = (p.y - this.dragState.startY) / r.h;
       const o = this.dragState.orig;
       const minSz = 0.08;
+      const mode = this.dragState.mode;
 
-      let { x, y, w, h } = o;
-
-      if (this.dragState.mode === 'move') {
-        x = Math.max(0, Math.min(1 - w, o.x + dx));
-        y = Math.max(0, Math.min(1 - h, o.y + dy));
-      } else {
-        let left = o.x;
-        let top = o.y;
-        let right = o.x + o.w;
-        let bottom = o.y + o.h;
-
-        if (this.dragState.mode.includes('w')) left = Math.max(0, Math.min(right - minSz, o.x + dx));
-        if (this.dragState.mode.includes('e')) right = Math.min(1, Math.max(left + minSz, o.x + o.w + dx));
-        if (this.dragState.mode.includes('n')) top = Math.max(0, Math.min(bottom - minSz, o.y + dy));
-        if (this.dragState.mode.includes('s')) bottom = Math.min(1, Math.max(top + minSz, o.y + o.h + dy));
-
-        x = left;
-        y = top;
-        w = right - left;
-        h = bottom - top;
-
-        // Enforce aspect ratio lock when preset selected
-        if (this.aspectRatio) {
-          const rotSz = this.getRotatedSize();
-          const imgRatio = rotSz.w / rotSz.h;
-          const desiredH = (w * imgRatio) / this.aspectRatio;
-          if (y + desiredH <= 1 && desiredH >= minSz) {
-            if (this.dragState.mode.includes('n')) y = bottom - desiredH;
-            h = desiredH;
-          } else {
-            const desiredW = (h * this.aspectRatio) / imgRatio;
-            if (this.dragState.mode.includes('w')) x = right - desiredW;
-            w = Math.max(minSz, Math.min(1 - x, desiredW));
-          }
-        }
+      if (mode === 'move') {
+        this.crop = {
+          x: Math.max(0, Math.min(1 - o.w, o.x + dx)),
+          y: Math.max(0, Math.min(1 - o.h, o.y + dy)),
+          w: o.w,
+          h: o.h
+        };
+        this.render();
+        return;
       }
 
-      this.crop = { x, y, w, h };
+      if (this.aspectRatio) {
+        // Strict mathematically exact corner-anchored aspect-ratio resize!
+        // Zero stretching or out-of-bounds clamping distortion possible.
+        const rotSz = this.getRotatedSize();
+        const imgRatio = rotSz.w / rotSz.h;
+        // Relationship in normalized coordinates: (w / h) = aspectRatio / imgRatio
+        const normRatio = this.aspectRatio / imgRatio;
+
+        const isWest = mode.includes('w');
+        const isNorth = mode.includes('n');
+        const anchorX = isWest ? o.x + o.w : o.x;
+        const anchorY = isNorth ? o.y + o.h : o.y;
+
+        // Maximum width/height allowed inside [0..1] from anchor corner
+        const maxAvailW = isWest ? anchorX : 1 - anchorX;
+        const maxAvailH = isNorth ? anchorY : 1 - anchorY;
+        const maxW = Math.min(maxAvailW, maxAvailH * normRatio);
+        const minW = Math.max(minSz, minSz * normRatio);
+
+        // Drive size from whichever axis moved further
+        const rawW = isWest ? (o.x + o.w) - (o.x + dx) : (o.x + o.w + dx) - o.x;
+        const rawH = isNorth ? (o.y + o.h) - (o.y + dy) : (o.y + o.h + dy) - o.y;
+        const drivenByW = Math.abs(rawW - o.w) >= Math.abs((rawH - o.h) * normRatio);
+        let newW = drivenByW ? rawW : rawH * normRatio;
+        newW = Math.max(Math.min(minW, maxW), Math.min(maxW, newW));
+        const newH = newW / normRatio;
+
+        const newX = isWest ? anchorX - newW : anchorX;
+        const newY = isNorth ? anchorY - newH : anchorY;
+
+        this.crop = { x: newX, y: newY, w: newW, h: newH };
+        this.render();
+        return;
+      }
+
+      // Freehand crop
+      let left = o.x;
+      let top = o.y;
+      let right = o.x + o.w;
+      let bottom = o.y + o.h;
+
+      if (mode.includes('w')) left = Math.max(0, Math.min(right - minSz, o.x + dx));
+      if (mode.includes('e')) right = Math.min(1, Math.max(left + minSz, o.x + o.w + dx));
+      if (mode.includes('n')) top = Math.max(0, Math.min(bottom - minSz, o.y + dy));
+      if (mode.includes('s')) bottom = Math.min(1, Math.max(top + minSz, o.y + o.h + dy));
+
+      this.crop = { x: left, y: top, w: right - left, h: bottom - top };
       this.render();
     };
 
@@ -296,9 +360,10 @@
 
     /**
      * Render the cropped & rotated full-resolution image to a JPEG Blob.
-     * Caps max dimension at 2400px (~200 DPI A4) to stay sharp & fast to upload/print.
+     * Pass exactSize = { width, height } (e.g. { width: 720, height: 900 } for Passport 1.2×1.5")
+     * for razor-sharp exact-ratio output.
      */
-    exportBlob(maxDim = 2400, quality = 0.92) {
+    exportBlob(maxDim = 2400, quality = 0.92, exactSize = null) {
       return new Promise((resolve, reject) => {
         if (!this.sourceImg) return reject(new Error('No image loaded'));
 
@@ -324,7 +389,10 @@
 
         let outW = sw;
         let outH = sh;
-        if (Math.max(outW, outH) > maxDim) {
+        if (exactSize && exactSize.width && exactSize.height) {
+          outW = Math.round(exactSize.width);
+          outH = Math.round(exactSize.height);
+        } else if (Math.max(outW, outH) > maxDim) {
           const scale = maxDim / Math.max(outW, outH);
           outW = Math.round(outW * scale);
           outH = Math.round(outH * scale);
@@ -336,6 +404,8 @@
         const octx = outCanvas.getContext('2d');
         octx.fillStyle = '#ffffff';
         octx.fillRect(0, 0, outW, outH);
+        octx.imageSmoothingEnabled = true;
+        octx.imageSmoothingQuality = 'high';
         octx.drawImage(rotCanvas, sx, sy, sw, sh, 0, 0, outW, outH);
 
         outCanvas.toBlob(

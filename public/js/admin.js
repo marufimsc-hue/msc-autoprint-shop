@@ -349,9 +349,16 @@
       const modeStr = j.colorMode === 'color' ? 'Color' : 'B&W';
       const payLabel = (j.paymentMethod || 'none').toUpperCase() + (j.utrRef ? ` • UTR: ${escapeHtml(j.utrRef)}` : '');
 
+      const svcBadge = j.serviceType === 'passport'
+        ? `<span class="badge badge-green">Passport 1.2×1.5"${j.layoutMeta && j.layoutMeta.count ? ' (' + j.layoutMeta.count + ')' : ''}</span>`
+        : (j.serviceType === 'id_card'
+          ? `<span class="badge badge-blue">ID Card (${j.layoutMeta && j.layoutMeta.layout === 'horizontal' ? 'Side-by-Side' : 'Top/Bottom'})</span>`
+          : '<span class="badge badge-gray">A4 Doc</span>');
+
       details.innerHTML = `
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <strong style="font-size:1.02rem;">${escapeHtml(j.jobNumber)}</strong>
+          ${svcBadge}
           ${statusBadgeHtml(j.status)}
           <span style="font-size:0.78rem;color:var(--text-muted);">${escapeHtml(created)}</span>
         </div>
