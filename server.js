@@ -838,6 +838,16 @@ function cleanDisplayName(name) {
     .slice(0, 80);
 }
 
+function buildContentDisposition(name) {
+  const cleaned = cleanDisplayName(name);
+  const ascii = cleaned
+    .replace(/[^\x20-\x7E]+/g, '_')
+    .replace(/["\\;]+/g, '_')
+    .replace(/^_+|_+$/g, '') || 'document';
+  const encoded = encodeURIComponent(cleaned).replace(/['()]/g, escape).replace(/\*/g, '%2A');
+  return `inline; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
 function getJobStats() {
   const todayStr = new Date().toISOString().slice(0, 10);
   let totalToday = 0;
@@ -1060,7 +1070,7 @@ async function handleApi(req, res, urlObj) {
         res.writeHead(200, {
           'Content-Type': page.mime || 'application/octet-stream',
           'Cache-Control': 'private, max-age=300',
-          'Content-Disposition': `inline; filename="${cleanDisplayName(page.name)}"`
+          'Content-Disposition': buildContentDisposition(page.name)
         });
         fs.createReadStream(filePath).pipe(res);
         return;
@@ -1681,7 +1691,7 @@ async function handleApi(req, res, urlObj) {
       if (Array.isArray(body.printers) && body.printers.length > 0) {
         agentState.lastSyncAt = new Date().toISOString();
         agentState.printersCount = body.printers.length;
-        if (body.host) agentState.host = str(body.host, 80);
+        if (body.host) agentState.host = String(body.host).trim().slice(0, 80);
         syncPrintersFromDiscovery(body.printers);
       } else if (!wasOnline) {
         broadcastSettings();
@@ -1695,7 +1705,7 @@ async function handleApi(req, res, urlObj) {
       if (!job) return sendError(res, 404, 'Job not found');
       const body = await readJsonBody(req);
       if (body.printer && !isPlaceholderPrinter(body.printer)) {
-        job.printer = str(body.printer, 120);
+        job.printer = String(body.printer).trim().slice(0, 120);
       }
       if (body.ok) {
         job.status = 'printed';
