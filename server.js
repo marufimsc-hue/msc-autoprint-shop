@@ -342,17 +342,48 @@ function calculateAmount(pageCount, copies, colorMode) {
   return { rate, safeCopies, safePages, billableUnits, total };
 }
 
+const agentState = {
+  lastSeenAt: null,
+  lastSyncAt: null,
+  printersCount: 0,
+  host: ''
+};
+
+function isPlaceholderPrinter(name) {
+  const n = String(name || '').trim();
+  return !n || /^(default\s*printer|default\s*shop\s*printer|default)$/i.test(n);
+}
+
+function isVirtualPrinter(name) {
+  return /^(Fax|OneNote|Microsoft XPS|Microsoft Print to PDF|Master PDF Editor|AnyDesk Printer)/i.test(String(name || '').trim());
+}
+
+function getAgentStatus() {
+  const online = Boolean(agentState.lastSeenAt && (Date.now() - new Date(agentState.lastSeenAt).getTime()) < 20000);
+  return {
+    online,
+    lastSeenAt: agentState.lastSeenAt,
+    lastSyncAt: agentState.lastSyncAt,
+    printersCount: agentState.printersCount,
+    host: agentState.host
+  };
+}
+
 function getEnabledPrinters() {
-  const list = Array.isArray(settings.printers) ? settings.printers.filter(p => p && p.enabled !== false) : [];
+  const list = Array.isArray(settings.printers)
+    ? settings.printers.filter(p => p && p.enabled !== false && !isPlaceholderPrinter(p.name))
+    : [];
   if (list.length > 0) return list;
   return [{ name: 'Default Printer', label: 'Default Shop Printer', supportsColor: true, enabled: true }];
 }
 
 function resolveDefaultPrinterName() {
   const enabled = getEnabledPrinters();
-  if (settings.defaultPrinter && enabled.some(p => p.name === settings.defaultPrinter)) {
+  if (settings.defaultPrinter && !isPlaceholderPrinter(settings.defaultPrinter) && enabled.some(p => p.name === settings.defaultPrinter)) {
     return settings.defaultPrinter;
   }
+  const physical = enabled.find(p => !isPlaceholderPrinter(p.name) && !isVirtualPrinter(p.name));
+  if (physical) return physical.name;
   return enabled[0].name;
 }
 
@@ -409,6 +440,7 @@ function adminSettingsView(req) {
       hasWebhookPassword: Boolean(pp.webhookPassword || process.env.PHONEPE_WEBHOOK_PASSWORD)
     },
     phonepeStatus: phonepe.getStatus(),
+    agentStatus: getAgentStatus(),
     baseUrl: getDetectedBaseUrl(req),
     lanIp: getLanIp(),
     port: PORT,
@@ -421,8 +453,6 @@ function sanitizeJobForCustomer(job) {
   return {
     id: job.id,
     jobNumber: job.jobNumber,
-    serviceType: job.serviceType || 'a4',
-    layoutMeta: job.layoutMeta || null,
     status: job.status,
     paymentStatus: job.paymentStatus,
     paymentMethod: job.paymentMethod,
@@ -512,7 +542,9 @@ function broadcastSettings() {
     testMode: settings.testMode,
     rateBW: settings.rateBW,
     rateColor: settings.rateColor,
-    defaultPrinter: resolveDefaultPrinterName()
+    defaultPrinter: resolveDefaultPrinterName(),
+    printers: settings.printers,
+    agentStatus: getAgentStatus()
   });
 }
 
@@ -565,9 +597,14 @@ async function discoverWindowsPrinters() {
 
 function syncPrintersFromDiscovery(discovered) {
   if (!discovered || !discovered.length) return;
-  const existingMap = new Map((settings.printers || []).map(p => [p.name, p]));
+  const existingMap = new Map(
+    (settings.printers || [])
+      .filter(p => p && !isPlaceholderPrinter(p.name))
+      .map(p => [p.name, p])
+  );
   const merged = [];
   for (const p of discovered) {
+    if (!p || isPlaceholderPrinter(p.name)) continue;
     if (existingMap.has(p.name)) {
       merged.push(existingMap.get(p.name));
       existingMap.delete(p.name);
@@ -584,14 +621,41 @@ function syncPrintersFromDiscovery(discovered) {
     merged.push(remaining);
   }
   settings.printers = merged;
-  if (!settings.defaultPrinter || !merged.some(p => p.name === settings.defaultPrinter && p.enabled !== false)) {
-    const preferred = discovered.find(p => p.isDefault) || merged.find(p => p.enabled !== false);
+  const enabledMerged = merged.filter(p => p.enabled !== false && !isPlaceholderPrinter(p.name));
+  if (
+    !settings.defaultPrinter ||
+    isPlaceholderPrinter(settings.defaultPrinter) ||
+    !enabledMerged.some(p => p.name === settings.defaultPrinter)
+  ) {
+    const defaultPhysical = discovered.find(p => p && p.isDefault && !isVirtualPrinter(p.name) && enabledMerged.some(e => e.name === p.name));
+    const firstPhysical = enabledMerged.find(p => !isVirtualPrinter(p.name));
+    const anyDefault = discovered.find(p => p && p.isDefault && enabledMerged.some(e => e.name === p.name));
+    const preferred = defaultPhysical || firstPhysical || anyDefault || enabledMerged[0];
     if (preferred) settings.defaultPrinter = preferred.name;
   }
   saveSettings();
+
+  // Repair active/queued/failed jobs that still hold the fake "Default Printer" placeholder
+  const resolvedDefault = resolveDefaultPrinterName();
+  if (!isPlaceholderPrinter(resolvedDefault)) {
+    let jobsChanged = false;
+    for (const j of jobs) {
+      if (isPlaceholderPrinter(j.printer) && !['printed', 'cancelled', 'denied'].includes(j.status)) {
+        j.printer = resolvedDefault;
+        jobsChanged = true;
+        broadcastJob(j);
+      }
+    }
+    if (jobsChanged) saveJobs();
+  }
+  broadcastSettings();
 }
 
 async function dispatchJobPrint(job) {
+  const resolvedDefault = resolveDefaultPrinterName();
+  if (isPlaceholderPrinter(job.printer) && !isPlaceholderPrinter(resolvedDefault)) {
+    job.printer = resolvedDefault;
+  }
   job.attempts = (job.attempts || 0) + 1;
   job.status = 'printing';
   job.printError = '';
@@ -628,14 +692,12 @@ async function dispatchJobPrint(job) {
       if (!fs.existsSync(filePath)) {
         throw new Error(`Uploaded file missing: ${page.name}`);
       }
-      const fitMode = (job.serviceType === 'id_card' || job.serviceType === 'passport') ? 'actual_a4' : 'fit';
       const res = await runPowerShellJson([
         '-Action', 'print',
         '-FilePath', filePath,
         '-PrinterName', job.printer,
         '-Copies', String(job.copies),
-        '-ColorMode', job.colorMode === 'color' ? 'color' : 'bw',
-        '-FitMode', fitMode
+        '-ColorMode', job.colorMode === 'color' ? 'color' : 'bw'
       ], 60000);
       if (!res || !res.ok) {
         errors.push((res && res.error) || `Failed to print ${page.name}`);
@@ -1100,14 +1162,6 @@ async function handleApi(req, res, urlObj) {
       job.currencySymbol = settings.currencySymbol;
       job.totalAmount = calc.total;
       job.customerNote = String(body.customerNote || '').slice(0, 200);
-      if (['a4', 'id_card', 'passport'].includes(body.serviceType)) {
-        job.serviceType = body.serviceType;
-      } else if (!job.serviceType) {
-        job.serviceType = 'a4';
-      }
-      if (body.layoutMeta && typeof body.layoutMeta === 'object') {
-        job.layoutMeta = body.layoutMeta;
-      }
       job.status = 'awaiting_payment';
       job.requiresApproval = Boolean(settings.approvalControlEnabled);
       saveJobs();
@@ -1439,7 +1493,7 @@ async function handleApi(req, res, urlObj) {
 
       if (Array.isArray(body.printers)) {
         settings.printers = body.printers
-          .filter(p => p && String(p.name || '').trim())
+          .filter(p => p && String(p.name || '').trim() && !isPlaceholderPrinter(p.name))
           .map(p => ({
             name: str(p.name, 120),
             label: str(p.label || p.name, 120),
@@ -1604,9 +1658,17 @@ async function handleApi(req, res, urlObj) {
       return sendError(res, 401, 'Invalid agent key');
     }
 
+    const wasOnline = getAgentStatus().online;
+    agentState.lastSeenAt = new Date().toISOString();
+
     if (method === 'GET' && pathname === '/api/agent/next') {
+      if (!wasOnline) broadcastSettings();
       const job = jobs.find(j => j.status === 'queued_for_agent');
       if (!job) return sendJson(res, 200, { ok: true, job: null });
+      const resolvedDefault = resolveDefaultPrinterName();
+      if (isPlaceholderPrinter(job.printer) && !isPlaceholderPrinter(resolvedDefault)) {
+        job.printer = resolvedDefault;
+      }
       job.status = 'printing';
       job.printMessage = 'Picked up by Shop Print Agent...';
       saveJobs();
@@ -1617,7 +1679,12 @@ async function handleApi(req, res, urlObj) {
     if (method === 'POST' && pathname === '/api/agent/printers') {
       const body = await readJsonBody(req);
       if (Array.isArray(body.printers) && body.printers.length > 0) {
+        agentState.lastSyncAt = new Date().toISOString();
+        agentState.printersCount = body.printers.length;
+        if (body.host) agentState.host = str(body.host, 80);
         syncPrintersFromDiscovery(body.printers);
+      } else if (!wasOnline) {
+        broadcastSettings();
       }
       return sendJson(res, 200, { ok: true });
     }
@@ -1627,6 +1694,9 @@ async function handleApi(req, res, urlObj) {
       const job = jobs.find(j => j.id === agentReportMatch[1]);
       if (!job) return sendError(res, 404, 'Job not found');
       const body = await readJsonBody(req);
+      if (body.printer && !isPlaceholderPrinter(body.printer)) {
+        job.printer = str(body.printer, 120);
+      }
       if (body.ok) {
         job.status = 'printed';
         job.printedAt = new Date().toISOString();

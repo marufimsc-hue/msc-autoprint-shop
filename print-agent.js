@@ -20,11 +20,38 @@ const http = require('http');
 const https = require('https');
 const { execFile } = require('child_process');
 
-const SERVER_URL = (process.env.SERVER_URL || 'http://localhost:3000').replace(/\/+$/, '');
+const SERVER_URL = (process.env.SERVER_URL || 'http://localhost:3000').trim().replace(/\/+$/, '');
 const AGENT_KEY = (process.env.AGENT_KEY || '').trim();
 const POLL_INTERVAL_MS = Math.max(1500, parseInt(process.env.POLL_INTERVAL_MS || '3000', 10));
 const PRINT_SCRIPT = path.join(__dirname, 'scripts', 'print-windows.ps1');
 const TEMP_DIR = path.join(os.tmpdir(), 'autoprint-agent');
+
+let localPrinters = [];
+
+function isPlaceholderPrinter(name) {
+  const n = String(name || '').trim();
+  return !n || /^(default\s*printer|default\s*shop\s*printer|default)$/i.test(n);
+}
+
+function isVirtualPrinter(name) {
+  return /^(Fax|OneNote|Microsoft XPS|Microsoft Print to PDF|Master PDF Editor|AnyDesk Printer)/i.test(String(name || '').trim());
+}
+
+function resolveLocalPrinterName(requested) {
+  const req = String(requested || '').trim();
+  if (!isPlaceholderPrinter(req) && localPrinters.length > 0) {
+    const exact = localPrinters.find(p => p.name.toLowerCase() === req.toLowerCase());
+    if (exact) return exact.name;
+  }
+  if (!isPlaceholderPrinter(req) && localPrinters.length === 0) {
+    return req;
+  }
+  const winDefaultPhysical = localPrinters.find(p => p.isDefault && !isVirtualPrinter(p.name));
+  const firstPhysical = localPrinters.find(p => !isVirtualPrinter(p.name));
+  const winDefault = localPrinters.find(p => p.isDefault);
+  const picked = winDefaultPhysical || firstPhysical || winDefault || localPrinters[0];
+  return picked ? picked.name : '';
+}
 
 fs.mkdirSync(TEMP_DIR, { recursive: true });
 
@@ -104,21 +131,44 @@ function runPowerShell(args, timeoutMs = 60000) {
   });
 }
 
+function formatErr(err) {
+  if (!err) return 'Unknown error';
+  if (err.message) return err.message;
+  if (Array.isArray(err.errors) && err.errors.length > 0) {
+    return err.errors.map(e => e.message || e.code || String(e)).join('; ');
+  }
+  return err.code || String(err);
+}
+
 async function syncPrinters() {
   try {
     const res = await runPowerShell(['-Action', 'list'], 60000);
     if (res && Array.isArray(res.printers) && res.printers.length > 0) {
-      await request('POST', `${SERVER_URL}/api/agent/printers`, { printers: res.printers });
-      console.log(`[Agent] Synced ${res.printers.length} local printer(s) with server.`);
+      localPrinters = res.printers;
+      await request('POST', `${SERVER_URL}/api/agent/printers`, {
+        printers: res.printers,
+        host: os.hostname()
+      });
+      const names = res.printers.map(p => p.name + (p.isDefault ? ' [Default]' : '')).join(', ');
+      console.log(`[Agent] Synced ${res.printers.length} local printer(s) with server: ${names}`);
     }
   } catch (err) {
-    console.warn('[Agent] Printer sync failed:', err.message);
+    const msg = formatErr(err);
+    console.warn('[Agent] Printer sync failed:', msg);
+    if (/invalid agent key/i.test(msg)) {
+      console.warn('[Agent] HINT: Copy the exact Agent Key from Admin Panel -> Payment & Control.');
+    }
   }
 }
 
 async function processJob(job) {
-  console.log(`[Agent] Printing job ${job.jobNumber} -> ${job.printer} (${job.copies} copies, ${job.colorMode})`);
+  const targetPrinter = resolveLocalPrinterName(job.printer);
+  if (targetPrinter && targetPrinter !== job.printer) {
+    console.log(`[Agent] Mapping "${job.printer || '(empty)'}" -> "${targetPrinter}"`);
+  }
+  console.log(`[Agent] Printing job ${job.jobNumber} -> "${targetPrinter || 'Windows Default'}" (${job.copies} copies, ${job.colorMode})`);
   const tempFiles = [];
+  let actualPrinter = targetPrinter || job.printer;
   try {
     for (const page of job.pages || []) {
       const fileUrl = `${SERVER_URL}${page.previewUrl}`;
@@ -128,31 +178,33 @@ async function processJob(job) {
       fs.writeFileSync(tmpPath, data);
       tempFiles.push(tmpPath);
 
-      const fitMode = (job.serviceType === 'id_card' || job.serviceType === 'passport') ? 'actual_a4' : 'fit';
       const res = await runPowerShell([
         '-Action', 'print',
         '-FilePath', tmpPath,
-        '-PrinterName', job.printer,
+        '-PrinterName', targetPrinter || '',
         '-Copies', String(job.copies),
-        '-ColorMode', job.colorMode === 'color' ? 'color' : 'bw',
-        '-FitMode', fitMode
+        '-ColorMode', job.colorMode === 'color' ? 'color' : 'bw'
       ]);
       if (!res || !res.ok) {
         throw new Error((res && res.error) || `Failed to print ${page.name}`);
       }
+      if (res.printer) actualPrinter = res.printer;
     }
 
     await request('POST', `${SERVER_URL}/api/agent/jobs/${job.id}/report`, {
       ok: true,
-      message: `Printed on "${job.printer}" (${job.copies} ${job.copies === 1 ? 'copy' : 'copies'}, ${job.colorMode === 'color' ? 'Color' : 'B&W'}).`
+      printer: actualPrinter,
+      message: `Printed on "${actualPrinter}" (${job.copies} ${job.copies === 1 ? 'copy' : 'copies'}, ${job.colorMode === 'color' ? 'Color' : 'B&W'}).`
     });
-    console.log(`[Agent] Job ${job.jobNumber} printed successfully.`);
+    console.log(`[Agent] Job ${job.jobNumber} printed successfully on "${actualPrinter}".`);
   } catch (err) {
-    console.error(`[Agent] Job ${job.jobNumber} failed:`, err.message);
+    const msg = formatErr(err);
+    console.error(`[Agent] Job ${job.jobNumber} failed:`, msg);
     try {
       await request('POST', `${SERVER_URL}/api/agent/jobs/${job.id}/report`, {
         ok: false,
-        error: err.message
+        printer: actualPrinter,
+        error: msg
       });
     } catch (_) {}
   } finally {
@@ -172,7 +224,7 @@ async function pollLoop() {
       await processJob(res.job);
     }
   } catch (err) {
-    console.warn(`[Agent] Poll warning: ${err.message}`);
+    console.warn(`[Agent] Poll warning: ${formatErr(err)}`);
   } finally {
     busy = false;
   }
