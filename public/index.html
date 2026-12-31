@@ -36,38 +36,175 @@
 
     <div id="globalNotice" class="notice notice-danger hidden"></div>
 
-    <!-- STEP 1: Upload, Crop, Rotate, Remove -->
+    <!-- STEP 1: Choose Print Type & Upload -->
     <section id="step-1" class="card">
-      <h1 class="card-title">Upload Your Document</h1>
-      <p class="card-desc">Upload photos (JPG, PNG, WebP) or PDF files. You can crop extra edges, rotate orientation, or remove any file before printing.</p>
+      <h1 class="card-title">Select Print Type</h1>
+      <p class="card-desc">Choose what you want to print, then upload your document or photo.</p>
 
-      <div class="dropzone" id="dropzone">
-        <div class="dropzone-icon" aria-hidden="true">
-          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-            <polyline points="17 8 12 3 7 8"></polyline>
-            <line x1="12" y1="3" x2="12" y2="15"></line>
-          </svg>
-        </div>
-        <div style="font-weight:800;font-size:1rem;">Tap below or drag &amp; drop files</div>
-        <div style="font-size:0.82rem;color:var(--text-muted);margin-top:4px;">Max 25 MB per file • Multiple pages supported</div>
-        <div class="dropzone-actions">
-          <button type="button" class="btn btn-primary" id="btnPickFiles">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
-            Choose File / Gallery
-          </button>
-          <button type="button" class="btn btn-outline" id="btnTakePhoto">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
-            Take Photo
-          </button>
-        </div>
-        <input type="file" id="fileInput" accept="image/jpeg,image/png,image/webp,application/pdf" multiple class="hidden" />
-        <input type="file" id="cameraInput" accept="image/*" capture="environment" class="hidden" />
+      <!-- 3 Service Mode Options -->
+      <div class="service-grid" role="radiogroup" aria-label="Print service type">
+        <button type="button" class="service-card selected" id="svcA4" data-service="a4">
+          <span class="service-icon" aria-hidden="true">📄</span>
+          <span class="service-title">A4 Document</span>
+          <span class="service-sub">PDF, Notes, Photos</span>
+        </button>
+        <button type="button" class="service-card" id="svcIdCard" data-service="id_card">
+          <span class="service-icon" aria-hidden="true">🪪</span>
+          <span class="service-title">ID Card</span>
+          <span class="service-sub">Front &amp; Back on A4</span>
+        </button>
+        <button type="button" class="service-card" id="svcPassport" data-service="passport">
+          <span class="service-icon" aria-hidden="true">🖼️</span>
+          <span class="service-title">Passport Photo</span>
+          <span class="service-sub">1.2 × 1.5 inch</span>
+        </button>
       </div>
 
-      <div id="uploadProgress" class="notice notice-info hidden" style="margin-top:12px;">Uploading document...</div>
+      <!-- MODE 1: A4 Document Workspace -->
+      <div id="workspaceA4">
+        <div class="dropzone" id="dropzone">
+          <div class="dropzone-icon" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+          </div>
+          <div style="font-weight:800;font-size:1rem;">Tap below or drag &amp; drop files</div>
+          <div style="font-size:0.82rem;color:var(--text-muted);margin-top:4px;">Max 25 MB per file • Multiple pages supported</div>
+          <div class="dropzone-actions">
+            <button type="button" class="btn btn-primary" id="btnPickFiles">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+              Choose File / Gallery
+            </button>
+            <button type="button" class="btn btn-outline" id="btnTakePhoto">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+              Take Photo
+            </button>
+          </div>
+          <input type="file" id="fileInput" accept="image/jpeg,image/png,image/webp,application/pdf" multiple class="hidden" />
+          <input type="file" id="cameraInput" accept="image/*" capture="environment" class="hidden" />
+        </div>
 
-      <div id="fileList" class="file-list"></div>
+        <div id="uploadProgress" class="notice notice-info hidden" style="margin-top:12px;">Uploading document...</div>
+
+        <div id="fileList" class="file-list"></div>
+      </div>
+
+      <!-- MODE 2: ID Card (Front & Back on A4) Workspace -->
+      <div id="workspaceIdCard" class="hidden">
+        <div class="notice notice-info" style="margin-bottom:12px;">
+          Upload <strong>Front</strong> and <strong>Back</strong> of your ID card (Aadhaar, PAN, Voter ID, License). Both are automatically arranged on a single A4 sheet at true ID card size (85.6 × 54 mm).
+        </div>
+
+        <div class="id-slots-grid">
+          <!-- Front Slot -->
+          <div class="id-slot" id="idFrontSlot">
+            <div class="id-slot-label">1. Front Side</div>
+            <div class="id-slot-preview" id="idFrontPreview">No image uploaded</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary btn-sm" style="flex:1;" id="btnIdFrontPick">Upload</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btnIdFrontCam" title="Take Photo">📷</button>
+            </div>
+            <div style="display:flex;gap:6px;" class="hidden" id="idFrontActions">
+              <button type="button" class="btn btn-outline btn-sm" style="flex:1;" id="btnIdFrontCrop">Crop / Rotate</button>
+              <button type="button" class="btn btn-soft-danger btn-sm" id="btnIdFrontRemove">Remove</button>
+            </div>
+            <input type="file" id="idFrontInput" accept="image/jpeg,image/png,image/webp" class="hidden" />
+            <input type="file" id="idFrontCamInput" accept="image/*" capture="environment" class="hidden" />
+          </div>
+
+          <!-- Back Slot -->
+          <div class="id-slot" id="idBackSlot">
+            <div class="id-slot-label">2. Back Side</div>
+            <div class="id-slot-preview" id="idBackPreview">No image uploaded</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary btn-sm" style="flex:1;" id="btnIdBackPick">Upload</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btnIdBackCam" title="Take Photo">📷</button>
+            </div>
+            <div style="display:flex;gap:6px;" class="hidden" id="idBackActions">
+              <button type="button" class="btn btn-outline btn-sm" style="flex:1;" id="btnIdBackCrop">Crop / Rotate</button>
+              <button type="button" class="btn btn-soft-danger btn-sm" id="btnIdBackRemove">Remove</button>
+            </div>
+            <input type="file" id="idBackInput" accept="image/jpeg,image/png,image/webp" class="hidden" />
+            <input type="file" id="idBackCamInput" accept="image/*" capture="environment" class="hidden" />
+          </div>
+        </div>
+
+        <div class="field" style="margin-bottom:10px;">
+          <label>A4 Arrangement Layout</label>
+          <div class="layout-toggle-row">
+            <button type="button" class="layout-btn active" id="btnIdLayoutVertical" data-layout="vertical">
+              <span>⬛ / ⬛</span>
+              <span>Top &amp; Bottom (Up / Down)</span>
+            </button>
+            <button type="button" class="layout-btn" id="btnIdLayoutHorizontal" data-layout="horizontal">
+              <span>⬛ | ⬛</span>
+              <span>Side by Side (Left / Right)</span>
+            </button>
+          </div>
+        </div>
+
+        <label style="display:inline-flex;align-items:center;gap:8px;font-size:0.84rem;font-weight:700;cursor:pointer;">
+          <input type="checkbox" id="chkIdBorder" checked />
+          Show thin cutting border around each card
+        </label>
+
+        <div class="a4-preview-wrap">
+          <div class="a4-preview-label">Live A4 Print Preview (Front &amp; Back)</div>
+          <canvas id="idCardPreviewCanvas" class="a4-preview-canvas"></canvas>
+        </div>
+      </div>
+
+      <!-- MODE 3: Passport Size Photo (Locked 1.2 × 1.5 inch) Workspace -->
+      <div id="workspacePassport" class="hidden">
+        <div class="notice notice-success" style="margin-bottom:12px;">
+          <strong>Exact Size: 1.2 × 1.5 inch.</strong> Crop ratio is <strong>strictly locked</strong> (not freehand) so your face and photo shape will <strong>never stretch or distort</strong>.
+        </div>
+
+        <div class="passport-slot" id="passportSlot">
+          <div class="passport-thumb" id="passportPreview">1.2 × 1.5 in<br/>No photo</div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <div style="font-weight:800;font-size:0.95rem;">Upload Your Portrait Photo</div>
+            <div style="font-size:0.78rem;color:var(--text-muted);">Straight face photo with good lighting works best.</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary btn-sm" id="btnPassportPick">Choose Photo</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btnPassportCam">Take Photo</button>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;" class="hidden" id="passportActions">
+              <button type="button" class="btn btn-outline btn-sm" id="btnPassportCrop">Adjust Locked Crop</button>
+              <button type="button" class="btn btn-soft-danger btn-sm" id="btnPassportRemove">Remove</button>
+            </div>
+            <input type="file" id="passportInput" accept="image/jpeg,image/png,image/webp" class="hidden" />
+            <input type="file" id="passportCamInput" accept="image/*" capture="user" class="hidden" />
+          </div>
+        </div>
+
+        <div class="field" style="margin-bottom:10px;">
+          <label>How Many Photos on 1 A4 Sheet?</label>
+          <div class="count-chips" id="passportCountChips">
+            <button type="button" class="count-chip" data-count="6">6</button>
+            <button type="button" class="count-chip active" data-count="8">8</button>
+            <button type="button" class="count-chip" data-count="12">12</button>
+            <button type="button" class="count-chip" data-count="15">15</button>
+            <button type="button" class="count-chip" data-count="20">20</button>
+            <button type="button" class="count-chip" data-count="30">30</button>
+          </div>
+          <div class="field-hint">All photos are tiled at exact <strong>1.2 × 1.5 in</strong> physical size at 300 DPI with safe margins.</div>
+        </div>
+
+        <label style="display:inline-flex;align-items:center;gap:8px;font-size:0.84rem;font-weight:700;cursor:pointer;">
+          <input type="checkbox" id="chkPassportBorder" checked />
+          Show thin cutting border around each photo
+        </label>
+
+        <div class="a4-preview-wrap">
+          <div class="a4-preview-label" id="passportPreviewLabel">Live A4 Sheet Preview (8 Photos • 1.2 × 1.5 in each)</div>
+          <canvas id="passportPreviewCanvas" class="a4-preview-canvas"></canvas>
+        </div>
+      </div>
+
+      <div id="composeProgress" class="notice notice-info hidden" style="margin-top:12px;">Preparing A4 print-ready sheet...</div>
 
       <div class="btn-row">
         <button type="button" class="btn btn-primary btn-grow" id="btnToStep2" disabled>
@@ -313,8 +450,9 @@
           <button type="button" class="chip active" data-aspect="">Free</button>
           <button type="button" class="chip" data-aspect="0.707">A4</button>
           <button type="button" class="chip" data-aspect="1.586">ID Card</button>
-          <button type="button" class="chip" data-aspect="0.778">Passport</button>
+          <button type="button" class="chip" data-aspect="0.8">Passport 1.2×1.5"</button>
         </div>
+        <span class="lock-badge hidden" id="cropLockBadge">🔒 Locked: 1.2 × 1.5 in (No Distortion)</span>
       </div>
 
       <div class="btn-row" style="margin-top:14px;">
@@ -329,6 +467,7 @@
   <script src="/js/config.js"></script>
   <script src="/js/qrcode.js"></script>
   <script src="/js/cropper.js"></script>
+  <script src="/js/sheet-composer.js"></script>
   <script src="/js/customer.js"></script>
 </body>
 </html>
