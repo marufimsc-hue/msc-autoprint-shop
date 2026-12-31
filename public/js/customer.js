@@ -774,20 +774,15 @@
       }
     }
 
-    // Show manual UPI app buttons ONLY after shopkeeper clicks Approve -> Ask Payment
+    // Show clean Counter QR scan instructions ONLY after shopkeeper clicks Approve -> Ask Payment
     const showPayNow = j.status === 'approved_pay_now';
     if ($('approvedPayNowBox')) {
       $('approvedPayNowBox').classList.toggle('hidden', !showPayNow);
-      if (showPayNow && state.config && state.config.upiId) {
-        const pa = encodeURIComponent(state.config.upiId.trim());
-        const pn = encodeURIComponent((state.config.upiPayeeName || state.config.shopName || 'Print Shop').slice(0, 40));
-        const q = `pa=${pa}&pn=${pn}&cu=INR`;
-        $('apnAmount').textContent = fmtMoney(j.totalAmount);
-        $('apnAllApps').href = `upi://pay?${q}`;
-        $('apnPhonePe').href = `phonepe://pay?${q}`;
-        $('apnGPay').href = `tez://upi/pay?${q}`;
-        $('apnPaytm').href = `paytmmp://pay?${q}`;
-        $('apnBhim').href = `bhim://pay?${q}`;
+      if (showPayNow) {
+        if ($('apnAmount')) $('apnAmount').textContent = fmtMoney(j.totalAmount);
+        if ($('apnUpiPill') && state.config && state.config.upiId) {
+          $('apnUpiPill').textContent = `UPI ID: ${state.config.upiId.trim()}`;
+        }
       }
     }
 
