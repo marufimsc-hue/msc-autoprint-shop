@@ -421,6 +421,8 @@ function sanitizeJobForCustomer(job) {
   return {
     id: job.id,
     jobNumber: job.jobNumber,
+    serviceType: job.serviceType || 'a4',
+    layoutMeta: job.layoutMeta || null,
     status: job.status,
     paymentStatus: job.paymentStatus,
     paymentMethod: job.paymentMethod,
@@ -626,12 +628,14 @@ async function dispatchJobPrint(job) {
       if (!fs.existsSync(filePath)) {
         throw new Error(`Uploaded file missing: ${page.name}`);
       }
+      const fitMode = (job.serviceType === 'id_card' || job.serviceType === 'passport') ? 'actual_a4' : 'fit';
       const res = await runPowerShellJson([
         '-Action', 'print',
         '-FilePath', filePath,
         '-PrinterName', job.printer,
         '-Copies', String(job.copies),
-        '-ColorMode', job.colorMode === 'color' ? 'color' : 'bw'
+        '-ColorMode', job.colorMode === 'color' ? 'color' : 'bw',
+        '-FitMode', fitMode
       ], 60000);
       if (!res || !res.ok) {
         errors.push((res && res.error) || `Failed to print ${page.name}`);
@@ -1096,6 +1100,14 @@ async function handleApi(req, res, urlObj) {
       job.currencySymbol = settings.currencySymbol;
       job.totalAmount = calc.total;
       job.customerNote = String(body.customerNote || '').slice(0, 200);
+      if (['a4', 'id_card', 'passport'].includes(body.serviceType)) {
+        job.serviceType = body.serviceType;
+      } else if (!job.serviceType) {
+        job.serviceType = 'a4';
+      }
+      if (body.layoutMeta && typeof body.layoutMeta === 'object') {
+        job.layoutMeta = body.layoutMeta;
+      }
       job.status = 'awaiting_payment';
       job.requiresApproval = Boolean(settings.approvalControlEnabled);
       saveJobs();

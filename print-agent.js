@@ -128,12 +128,14 @@ async function processJob(job) {
       fs.writeFileSync(tmpPath, data);
       tempFiles.push(tmpPath);
 
+      const fitMode = (job.serviceType === 'id_card' || job.serviceType === 'passport') ? 'actual_a4' : 'fit';
       const res = await runPowerShell([
         '-Action', 'print',
         '-FilePath', tmpPath,
         '-PrinterName', job.printer,
         '-Copies', String(job.copies),
-        '-ColorMode', job.colorMode === 'color' ? 'color' : 'bw'
+        '-ColorMode', job.colorMode === 'color' ? 'color' : 'bw',
+        '-FitMode', fitMode
       ]);
       if (!res || !res.ok) {
         throw new Error((res && res.error) || `Failed to print ${page.name}`);
