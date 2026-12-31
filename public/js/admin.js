@@ -292,6 +292,7 @@
 
   function statusBadgeHtml(status) {
     switch (status) {
+      case 'approved_pay_now': return '<span class="badge badge-blue">Approved — Waiting Payment</span>';
       case 'awaiting_approval': return '<span class="badge badge-amber">Needs Approval</span>';
       case 'awaiting_payment_verify': return '<span class="badge badge-amber">Verify UPI Payment</span>';
       case 'awaiting_payment': return '<span class="badge badge-gray">Awaiting Payment</span>';
@@ -370,7 +371,16 @@
       const actions = document.createElement('div');
       actions.className = 'job-actions';
 
-      if (['awaiting_approval', 'awaiting_payment_verify', 'print_failed', 'denied'].includes(j.status)) {
+      if (['awaiting_approval', 'awaiting_payment_verify'].includes(j.status)) {
+        const payReqBtn = document.createElement('button');
+        payReqBtn.type = 'button';
+        payReqBtn.className = 'btn btn-primary btn-sm';
+        payReqBtn.textContent = 'Approve → Ask Payment';
+        payReqBtn.addEventListener('click', () => approveForPayment(j.id, payReqBtn));
+        actions.appendChild(payReqBtn);
+      }
+
+      if (['awaiting_approval', 'awaiting_payment_verify', 'approved_pay_now', 'print_failed', 'denied'].includes(j.status)) {
         const allowBtn = document.createElement('button');
         allowBtn.type = 'button';
         allowBtn.className = 'btn btn-success btn-sm';
@@ -417,6 +427,21 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  async function approveForPayment(id, btn) {
+    btn.disabled = true;
+    btn.textContent = 'Unlocking...';
+    showAdminError('');
+    try {
+      await api(`/api/jobs/${id}/approve-for-payment`, { method: 'POST' });
+      showToast('Approved! Customer now sees UPI app payment button.');
+      await loadJobs();
+    } catch (err) {
+      showAdminError(err.message);
+      btn.disabled = false;
+      btn.textContent = 'Approve → Ask Payment';
+    }
   }
 
   async function approveJob(id, btn) {
