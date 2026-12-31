@@ -1176,9 +1176,9 @@ async function handleApi(req, res, urlObj) {
       return sendJson(res, 200, { ok: true, state, job: sanitizeJobForCustomer(job) });
     }
 
-    // POST /api/jobs/:id/pay (Test Mode instant pay OR UPI QR "I Have Paid")
+    // POST /api/jobs/:id/pay (Test Mode instant pay, Approved-Pay-Now auto-print, Cash, OR UPI QR)
     if (method === 'POST' && sub === 'pay') {
-      if (job.status !== 'awaiting_payment') {
+      if (job.status !== 'awaiting_payment' && job.status !== 'approved_pay_now') {
         return sendError(res, 400, `Job cannot be paid in status: ${job.status}`);
       }
       if (!job.pages.length) {
@@ -1195,8 +1195,21 @@ async function handleApi(req, res, urlObj) {
       const utrRef = String(body.utrRef || '').trim().slice(0, 64);
       const isCashRef = methodType === 'cash' || (methodType === 'upi' && /^(cash|کیس|کیش)$/i.test(utrRef));
 
-      if (methodType === 'upi' && settings.requireUtrForUpi && !isCashRef && utrRef.length < 6) {
+      if (methodType === 'upi' && settings.requireUtrForUpi && !isCashRef && job.status !== 'approved_pay_now' && utrRef.length < 6) {
         return sendError(res, 400, 'Please enter a valid UPI UTR number or choose Cash Payment');
+      }
+
+      // If Admin already approved this document specifically for payment -> payment confirmation triggers AUTO-PRINT immediately!
+      if (job.status === 'approved_pay_now' && methodType === 'upi' && !isCashRef) {
+        job.paymentMethod = 'upi';
+        job.paymentStatus = 'paid';
+        job.utrRef = utrRef;
+        job.paidAt = new Date().toISOString();
+        job.printMessage = 'Approved & payment confirmed! Printing automatically...';
+        saveJobs();
+        broadcastJob(job);
+        await dispatchJobPrint(job);
+        return sendJson(res, 200, { ok: true, job: sanitizeJobForCustomer(job) });
       }
 
       // Generate a unique 4-digit counter verification code for secure Cash orders
@@ -1245,9 +1258,24 @@ async function handleApi(req, res, urlObj) {
     }
 
     // --- Admin-only Job Actions ---
+    if (sub === 'approve-for-payment' && method === 'POST') {
+      if (!isAdmin) return sendError(res, 401, 'Admin login required');
+      if (!['awaiting_approval', 'awaiting_payment_verify', 'awaiting_payment', 'denied'].includes(job.status)) {
+        return sendError(res, 400, `Cannot unlock payment in status: ${job.status}`);
+      }
+      job.status = 'approved_pay_now';
+      job.paymentStatus = 'awaiting_payment';
+      job.approvedAt = new Date().toISOString();
+      job.denyReason = '';
+      job.printMessage = 'Approved by shop! Please open your UPI app, scan/pay, then tap "I Have Paid" to auto-print.';
+      saveJobs();
+      broadcastJob(job);
+      return sendJson(res, 200, { ok: true, job: sanitizeJobForAdmin(job) });
+    }
+
     if (sub === 'approve' && method === 'POST') {
       if (!isAdmin) return sendError(res, 401, 'Admin login required');
-      if (!['awaiting_approval', 'awaiting_payment_verify', 'print_failed', 'denied'].includes(job.status)) {
+      if (!['awaiting_approval', 'awaiting_payment_verify', 'approved_pay_now', 'print_failed', 'denied'].includes(job.status)) {
         return sendError(res, 400, `Cannot approve job in status: ${job.status}`);
       }
       job.paymentStatus = 'paid';
