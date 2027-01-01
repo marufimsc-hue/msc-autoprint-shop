@@ -1005,259 +1005,430 @@ html, body {
   .no-print { display: none !important; }
 }
 
-/* 3-Option Service Mode Selector */
+/* =========================================================================
+   Service Picker (3 Main Options on QR Scan)
+   ========================================================================= */
 .service-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-  margin-bottom: 18px;
+  gap: 12px;
+  margin-top: 8px;
 }
 
 .service-card {
-  border: 2px solid var(--border);
-  border-radius: 14px;
-  background: var(--surface-alt);
-  padding: 14px 10px;
-  text-align: center;
-  cursor: pointer;
-  transition: all 0.16s ease;
-  font-family: inherit;
-  color: var(--text);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  text-align: center;
+  gap: 8px;
+  padding: 22px 14px 18px;
+  border-radius: 16px;
+  border: 2px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s, box-shadow 0.15s, background 0.15s;
+  font-family: inherit;
+  color: var(--text);
 }
 
 .service-card:hover {
-  border-color: var(--primary);
-  background: var(--primary-soft);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.08);
 }
 
-.service-card.selected {
-  border-color: var(--primary);
-  background: var(--primary-soft);
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
-}
+.service-card.svc-a4:hover { border-color: #2563eb; background: #eff6ff; }
+.service-card.svc-id:hover { border-color: #0284c7; background: #f0f9ff; }
+.service-card.svc-passport:hover { border-color: #7c3aed; background: #f5f3ff; }
 
 .service-icon {
-  font-size: 1.75rem;
-  line-height: 1;
+  width: 58px;
+  height: 58px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.85rem;
 }
+
+.svc-a4 .service-icon { background: #dbeafe; color: #1d4ed8; }
+.svc-id .service-icon { background: #e0f2fe; color: #0369a1; }
+.svc-passport .service-icon { background: #ede9fe; color: #6d28d9; }
 
 .service-title {
-  font-size: 0.9rem;
-  font-weight: 800;
-  line-height: 1.2;
+  font-size: 1rem;
+  font-weight: 900;
+  letter-spacing: -0.01em;
 }
 
-.service-sub {
-  font-size: 0.72rem;
+.service-desc {
+  font-size: 0.78rem;
   color: var(--text-muted);
-  font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.38;
 }
 
-/* ID Card Front / Back Dual Slots */
-.id-slots-grid {
+.service-tag {
+  margin-top: auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.svc-a4 .service-tag { background: #eff6ff; color: #1d4ed8; }
+.svc-id .service-tag { background: #f0f9ff; color: #0369a1; }
+.svc-passport .service-tag { background: #f5f3ff; color: #6d28d9; }
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+/* =========================================================================
+   ID Card Dual Upload Flow
+   ========================================================================= */
+.id-upload-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .id-slot {
   border: 2px dashed var(--border-strong);
   border-radius: 14px;
   background: var(--surface-alt);
-  padding: 12px;
+  padding: 14px;
+  text-align: center;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  text-align: center;
+  gap: 10px;
+  transition: border-color 0.15s, background 0.15s;
 }
 
 .id-slot.has-file {
   border-style: solid;
-  border-color: var(--primary);
-  background: var(--surface);
+  border-color: #0284c7;
+  background: #f0f9ff;
 }
 
 .id-slot-label {
-  font-size: 0.82rem;
-  font-weight: 800;
-  color: var(--text);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-weight: 900;
+  font-size: 0.94rem;
+  color: #0369a1;
 }
 
 .id-slot-preview {
-  aspect-ratio: 1.586 / 1;
-  width: 100%;
+  background: #0f172a;
   border-radius: 10px;
-  background: #e2e8f0;
+  height: 132px;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  color: var(--text-muted);
-  font-size: 0.8rem;
-  font-weight: 700;
+  cursor: pointer;
 }
 
 .id-slot-preview img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  background: #fff;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
 }
 
-/* Passport Single Photo Box */
-.passport-slot {
-  display: grid;
-  grid-template-columns: 140px 1fr;
-  gap: 14px;
-  align-items: center;
-  border: 2px dashed var(--border-strong);
-  border-radius: 14px;
-  background: var(--surface-alt);
+.id-slot-empty {
+  color: #94a3b8;
+  font-size: 0.82rem;
   padding: 14px;
-  margin-bottom: 14px;
 }
 
-.passport-slot.has-file {
-  border-style: solid;
-  border-color: var(--success);
-  background: var(--surface);
-}
-
-.passport-thumb {
-  width: 100%;
-  aspect-ratio: 1.2 / 1.5;
-  border-radius: 10px;
-  background: #e2e8f0;
-  overflow: hidden;
+.id-slot-btns {
   display: flex;
-  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
   justify-content: center;
-  text-align: center;
-  color: var(--text-muted);
-  font-size: 0.78rem;
-  font-weight: 700;
-  padding: 6px;
-  border: 1px solid var(--border);
 }
 
-.passport-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+.id-slot-btns .btn {
+  flex: 1;
+  min-width: 96px;
+  font-size: 0.8rem;
+  padding: 8px 10px;
+  min-height: 38px;
 }
 
-/* Live A4 Preview Frame */
+/* =========================================================================
+   A4 Sheet Live Preview
+   ========================================================================= */
 .a4-preview-wrap {
   background: #e2e8f0;
+  border: 1px solid var(--border-strong);
   border-radius: 14px;
-  padding: 16px;
-  margin-top: 12px;
+  padding: 14px;
   text-align: center;
+  margin-top: 12px;
 }
 
 .a4-preview-label {
   font-size: 0.78rem;
   font-weight: 800;
   color: #334155;
-  margin-bottom: 10px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
+  margin-bottom: 10px;
 }
 
 .a4-preview-canvas {
   width: 100%;
-  max-width: 260px;
+  max-width: 300px;
   height: auto;
-  aspect-ratio: 2480 / 3508;
-  background: #fff;
   border-radius: 6px;
+  background: #fff;
   box-shadow: 0 8px 22px rgba(15, 23, 42, 0.16);
-  border: 1px solid #cbd5e1;
-  display: block;
-  margin: 0 auto;
+  display: inline-block;
 }
 
-.layout-toggle-row {
+/* =========================================================================
+   Passport Studio Panel
+   ========================================================================= */
+.passport-editor-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-top: 8px;
+  grid-template-columns: 185px 1fr;
+  gap: 16px;
+  align-items: start;
+  margin-top: 12px;
 }
 
-.layout-btn {
-  border: 2px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface);
-  padding: 10px 8px;
-  font-family: inherit;
-  font-size: 0.84rem;
-  font-weight: 800;
-  color: var(--text);
-  cursor: pointer;
+.passport-photo-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 10px;
+  text-align: center;
+}
+
+.passport-photo-canvas {
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: #fff;
+  display: block;
+}
+
+.passport-controls {
   display: flex;
   flex-direction: column;
+  gap: 12px;
+}
+
+.studio-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+}
+
+.studio-box-title {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--text);
+  margin-bottom: 8px;
+  display: flex;
   align-items: center;
-  gap: 4px;
+  justify-content: space-between;
+  gap: 6px;
 }
 
-.layout-btn.active {
-  border-color: var(--primary);
-  background: var(--primary-soft);
-  color: var(--primary-dark);
+.optional-tag {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: #e2e8f0;
+  padding: 2px 7px;
+  border-radius: 999px;
 }
 
-.lock-badge {
+.bg-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.bg-swatch {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2px solid #cbd5e1;
+  cursor: pointer;
+  transition: transform 0.1s, box-shadow 0.15s;
+  padding: 0;
+}
+
+.bg-swatch:hover { transform: scale(1.08); }
+.bg-swatch.active {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.28);
+}
+
+.bg-color-picker {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 2px solid #cbd5e1;
+  padding: 2px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.slider-row {
+  display: grid;
+  grid-template-columns: 76px 1fr 34px;
+  gap: 8px;
+  align-items: center;
+  font-size: 0.78rem;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.slider-row input[type="range"] {
+  width: 100%;
+  accent-color: #7c3aed;
+}
+
+.photo-qty-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: #f5f3ff;
+  border: 2px solid #c4b5fd;
+  border-radius: 14px;
+  padding: 14px 16px;
+  margin-top: 14px;
+}
+
+.photo-qty-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.photo-plus-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: none;
+  background: #7c3aed;
+  color: #fff;
+  font-size: 1.5rem;
+  font-weight: 900;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.photo-plus-btn:hover:not(:disabled) { background: #6d28d9; }
+.photo-plus-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.photo-minus-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  border: 1.5px solid #c4b5fd;
+  background: #fff;
+  color: #5b21b6;
+  font-size: 1.35rem;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.photo-minus-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.photo-price-pill {
+  text-align: right;
+}
+
+.photo-price-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #6d28d9;
+  text-transform: uppercase;
+}
+
+.photo-price-value {
+  font-size: 1.65rem;
+  font-weight: 900;
+  color: #4c1d95;
+  line-height: 1.1;
+}
+
+/* =========================================================================
+   Admin Prominent Photo Paper Alert
+   ========================================================================= */
+.job-item.photo-paper-job {
+  border: 2.5px solid #9333ea;
+  background: linear-gradient(135deg, #faf5ff 0%, #fff 60%);
+  box-shadow: 0 4px 18px rgba(147, 51, 234, 0.16);
+}
+
+.photo-paper-ribbon {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: var(--success-soft);
-  color: #065f46;
-  border: 1px solid #6ee7b7;
-  font-size: 0.78rem;
-  font-weight: 800;
-}
-
-.count-chips {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-top: 6px;
-}
-
-.count-chip {
-  min-width: 52px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  border: 1.5px solid var(--border-strong);
-  background: var(--surface);
-  font-family: inherit;
-  font-size: 0.9rem;
-  font-weight: 800;
-  cursor: pointer;
-  color: var(--text);
-}
-
-.count-chip.active {
-  background: var(--primary);
-  border-color: var(--primary);
+  background: linear-gradient(90deg, #9333ea, #db2777);
   color: #fff;
+  font-size: 0.76rem;
+  font-weight: 900;
+  padding: 5px 11px;
+  border-radius: 999px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  box-shadow: 0 2px 8px rgba(147, 51, 234, 0.35);
+  animation: pulseGlow 1.8s ease-in-out infinite;
 }
 
-@media (max-width: 560px) {
-  .service-grid { gap: 7px; }
-  .service-card { padding: 11px 6px; }
-  .service-title { font-size: 0.8rem; }
-  .service-sub { font-size: 0.67rem; }
-  .id-slots-grid { grid-template-columns: 1fr; }
-  .passport-slot { grid-template-columns: 110px 1fr; }
+.photo-paper-banner {
+  background: linear-gradient(90deg, #7e22ce, #be185d);
+  color: #fff;
+  border-radius: 14px;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-weight: 800;
+  box-shadow: 0 4px 16px rgba(126, 34, 206, 0.25);
+}
+
+@keyframes pulseGlow {
+  0%, 100% { box-shadow: 0 2px 8px rgba(147, 51, 234, 0.3); }
+  50% { box-shadow: 0 2px 16px rgba(219, 39, 119, 0.65); }
+}
+
+.badge-purple { background: #f3e8ff; color: #7e22ce; }
+.badge-cyan { background: #e0f2fe; color: #0369a1; }
+
+@media (max-width: 760px) {
+  .service-grid { grid-template-columns: 1fr; }
+  .service-card {
+    flex-direction: row;
+    text-align: left;
+    padding: 14px 16px;
+    align-items: center;
+  }
+  .service-icon { width: 50px; height: 50px; font-size: 1.55rem; flex-shrink: 0; }
+  .service-tag { margin-top: 0; margin-left: auto; flex-shrink: 0; }
+  .id-upload-grid { grid-template-columns: 1fr; }
+  .passport-editor-grid { grid-template-columns: 1fr; }
+  .passport-photo-box { max-width: 210px; margin: 0 auto; }
+  .photo-qty-bar { flex-direction: column; text-align: center; }
+  .photo-price-pill { text-align: center; }
 }
