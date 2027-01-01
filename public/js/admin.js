@@ -34,20 +34,29 @@
     return `${sym}${Number.isInteger(n) ? n : n.toFixed(2)}`;
   }
 
-  function playAlertBeep() {
+  function playAlertBeep(isPhotoPaper = false) {
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
       const ctx = new AC();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = 880;
-      gain.gain.value = 0.08;
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.16);
+      const tone = (freq, start, dur) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = isPhotoPaper ? 'triangle' : 'sine';
+        osc.frequency.value = freq;
+        gain.gain.value = 0.09;
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(ctx.currentTime + start);
+        osc.stop(ctx.currentTime + start + dur);
+      };
+      if (isPhotoPaper) {
+        // Distinct double-chime for Passport Photo (Photo Paper reminder!)
+        tone(988, 0, 0.14);
+        tone(1319, 0.18, 0.2);
+      } else {
+        tone(880, 0, 0.16);
+      }
     } catch (_) {}
   }
 
@@ -248,8 +257,14 @@
         const isPending = ['awaiting_approval', 'awaiting_payment_verify'].includes(updated.status);
         if (isPending && !state.knownPendingIds.has(updated.id)) {
           state.knownPendingIds.add(updated.id);
-          playAlertBeep();
-          showToast(`New print request: ${updated.jobNumber}`, 3500);
+          const isPhoto = Boolean(updated.requiresPhotoPaper || updated.jobType === 'passport');
+          playAlertBeep(isPhoto);
+          showToast(
+            isPhoto
+              ? `📷 PHOTO PAPER JOB: ${updated.jobNumber} (${updated.photoCount || 6} Passport Photos)`
+              : `New print request: ${updated.jobNumber}`,
+            isPhoto ? 5500 : 3500
+          );
         }
         computeStatsFromJobs();
         renderStats();
@@ -268,7 +283,21 @@
     es.addEventListener('settings_update', ev => {
       try {
         const patch = JSON.parse(ev.data);
-        if (state.settings) Object.assign(state.settings, patch);
+        if (state.settings) {
+          const prevPrintersJson = JSON.stringify(state.settings.printers || []);
+          Object.assign(state.settings, patch);
+          const nextPrintersJson = JSON.stringify(state.settings.printers || []);
+          if (Array.isArray(patch.printers) && nextPrintersJson !== prevPrintersJson) {
+            const editingPrinter = document.activeElement && $('printersEditor') && $('printersEditor').contains(document.activeElement);
+            if (!editingPrinter) {
+              state.printersDraft = patch.printers.map(p => ({ ...p }));
+              renderPrintersEditor();
+            }
+          }
+          if (patch.agentStatus) {
+            renderAgentStatus(patch.agentStatus);
+          }
+        }
         renderControlBar();
       } catch (_) {}
     });
@@ -308,22 +337,50 @@
   function filteredJobs() {
     return state.jobs.filter(j => {
       if (state.filter === 'pending') return ['awaiting_approval', 'awaiting_payment_verify'].includes(j.status);
+      if (state.filter === 'passport') return Boolean(j.requiresPhotoPaper || j.jobType === 'passport');
       if (state.filter === 'printed') return j.status === 'printed';
       if (state.filter === 'failed') return ['denied', 'print_failed'].includes(j.status);
       return true;
     });
   }
 
+  function renderPhotoPaperBanner() {
+    const banner = $('photoPaperAlertBanner');
+    if (!banner) return;
+    const activePhotoJobs = state.jobs.filter(j =>
+      (j.requiresPhotoPaper || j.jobType === 'passport') &&
+      ['awaiting_approval', 'awaiting_payment_verify', 'approved_pay_now', 'queued_for_agent', 'printing'].includes(j.status)
+    );
+    banner.classList.toggle('hidden', activePhotoJobs.length === 0);
+    if (activePhotoJobs.length > 0) {
+      const nums = activePhotoJobs.slice(0, 3).map(j => `${j.jobNumber} (${j.photoCount || 6} photos)`).join(', ');
+      $('photoPaperAlertText').textContent =
+        `PHOTO PAPER REQUIRED: ${activePhotoJobs.length} Passport Photo job(s) waiting — ${nums}. Put Glossy Photo Paper in the printer!`;
+    }
+  }
+
+  function jobTypeBadgeHtml(j) {
+    if (j.requiresPhotoPaper || j.jobType === 'passport') {
+      return `<span class="photo-paper-ribbon">📷 PHOTO PAPER • ${j.photoCount || 6} PASSPORT PHOTOS</span>`;
+    }
+    if (j.jobType === 'id_card') {
+      return '<span class="badge badge-cyan">🪪 ID Card (A4)</span>';
+    }
+    return '<span class="badge badge-gray">📄 A4 Document</span>';
+  }
+
   function renderJobs() {
+    renderPhotoPaperBanner();
     const list = $('jobsList');
     const items = filteredJobs();
     list.innerHTML = '';
     $('jobsEmpty').classList.toggle('hidden', items.length > 0);
 
     for (const j of items) {
+      const isPhotoJob = Boolean(j.requiresPhotoPaper || j.jobType === 'passport');
       const needsAction = ['awaiting_approval', 'awaiting_payment_verify'].includes(j.status);
       const card = document.createElement('div');
-      card.className = 'job-item' + (needsAction ? ' needs-action' : '');
+      card.className = 'job-item' + (isPhotoJob ? ' photo-paper-job' : (needsAction ? ' needs-action' : ''));
 
       // Thumbnail
       const thumb = document.createElement('div');
@@ -349,23 +406,18 @@
       const modeStr = j.colorMode === 'color' ? 'Color' : 'B&W';
       const payLabel = (j.paymentMethod || 'none').toUpperCase() + (j.utrRef ? ` • UTR: ${escapeHtml(j.utrRef)}` : '');
 
-      const svcBadge = j.serviceType === 'passport'
-        ? `<span class="badge badge-green">Passport 1.2×1.5"${j.layoutMeta && j.layoutMeta.count ? ' (' + j.layoutMeta.count + ')' : ''}</span>`
-        : (j.serviceType === 'id_card'
-          ? `<span class="badge badge-blue">ID Card (${j.layoutMeta && j.layoutMeta.layout === 'horizontal' ? 'Side-by-Side' : 'Top/Bottom'})</span>`
-          : '<span class="badge badge-gray">A4 Doc</span>');
-
       details.innerHTML = `
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <strong style="font-size:1.02rem;">${escapeHtml(j.jobNumber)}</strong>
-          ${svcBadge}
+          ${jobTypeBadgeHtml(j)}
           ${statusBadgeHtml(j.status)}
           <span style="font-size:0.78rem;color:var(--text-muted);">${escapeHtml(created)}</span>
         </div>
+        ${isPhotoJob ? `<div style="margin-top:6px;padding:7px 10px;border-radius:8px;background:#fae8ff;border:1px solid #d8b4fe;color:#6b21a8;font-size:0.82rem;font-weight:800;">⚠️ Load Glossy Photo Paper (A4 Portrait) in <strong>${escapeHtml(j.printer)}</strong> before printing!</div>` : ''}
         <div class="job-meta-grid">
           <span>Printer: <strong>${escapeHtml(j.printer)}</strong></span>
-          <span>Mode: <strong>${modeStr}</strong></span>
-          <span>Pages × Copies: <strong>${j.pageCount} × ${j.copies}</strong></span>
+          <span>Mode: <strong>${isPhotoJob ? 'Color (Photo Paper)' : modeStr}</strong></span>
+          <span>${isPhotoJob ? `Photos: <strong>${j.photoCount || 6} × ${j.copies} sheet(s)</strong>` : `Pages × Copies: <strong>${j.pageCount} × ${j.copies}</strong>`}</span>
           <span>Amount: <strong style="color:var(--primary-dark);">${fmtMoney(j.totalAmount)}</strong></span>
           <span>Payment: <strong>${escapeHtml(j.paymentStatus)} (${payLabel})</strong></span>
         </div>
@@ -452,6 +504,11 @@
   }
 
   async function approveJob(id, btn) {
+    const job = state.jobs.find(x => x.id === id);
+    if (job && (job.requiresPhotoPaper || job.jobType === 'passport')) {
+      const ok = window.confirm(`📷 PHOTO PAPER CHECK!\n\nThis is a Passport Size Photo job (${job.photoCount || 6} photos).\nIs Glossy A4 Photo Paper loaded in "${job.printer}"?\n\nClick OK to start printing.`);
+      if (!ok) return;
+    }
     btn.disabled = true;
     btn.textContent = 'Printing...';
     showAdminError('');
@@ -483,6 +540,11 @@
   }
 
   async function reprintJob(id) {
+    const job = state.jobs.find(x => x.id === id);
+    if (job && (job.requiresPhotoPaper || job.jobType === 'passport')) {
+      const ok = window.confirm(`📷 PHOTO PAPER CHECK!\n\nReprinting ${job.jobNumber} (${job.photoCount || 6} Passport Photos).\nIs Glossy A4 Photo Paper loaded in "${job.printer}"?`);
+      if (!ok) return;
+    }
     try {
       await api(`/api/jobs/${id}/reprint`, { method: 'POST' });
       showToast('Reprint sent to printer!');
@@ -540,6 +602,7 @@
     $('s_shopTagline').value = s.shopTagline || '';
     $('s_rateBW').value = s.rateBW ?? 5;
     $('s_rateColor').value = s.rateColor ?? 10;
+    if ($('s_ratePassportPerSet')) $('s_ratePassportPerSet').value = s.ratePassportPerSet ?? 20;
     $('s_currencySymbol').value = s.currencySymbol || '₹';
     $('s_billingUnit').value = s.billingUnit || 'per_page';
     $('s_defaultColorMode').value = s.defaultColorMode || 'bw';
@@ -549,6 +612,7 @@
 
     $('s_allowCustomerPrinterSelect').checked = Boolean(s.allowCustomerPrinterSelect);
     state.printersDraft = (s.printers || []).map(p => ({ ...p }));
+    renderAgentStatus(s.agentStatus);
     renderPrintersEditor();
 
     $('s_upiId').value = s.upiId || '';
@@ -636,6 +700,32 @@
     meta.className = st.lastError ? 'notice notice-danger' : 'notice notice-success';
     meta.textContent = parts.join(' • ');
     meta.classList.remove('hidden');
+  }
+
+  function renderAgentStatus(st) {
+    const badge = $('agentStatusBadge');
+    if (!badge) return;
+    if (state.settings && state.settings.printMode === 'local_windows' && state.settings.windowsAvailable) {
+      badge.className = 'badge badge-green';
+      badge.textContent = 'Local Windows Printing';
+      return;
+    }
+    if (state.settings && state.settings.printMode === 'demo_only') {
+      badge.className = 'badge badge-amber';
+      badge.textContent = 'Demo Mode (No Physical Print)';
+      return;
+    }
+    if (st && st.online) {
+      const host = st.host ? ` • ${st.host}` : '';
+      const count = st.printersCount ? ` (${st.printersCount} printers)` : '';
+      badge.className = 'badge badge-green';
+      badge.textContent = `Print Agent Online${count}${host}`;
+    } else {
+      badge.className = 'badge badge-red';
+      badge.textContent = st && st.lastSeenAt
+        ? 'Print Agent Offline'
+        : 'Print Agent Not Connected';
+    }
   }
 
   function renderPrintersEditor() {
@@ -788,12 +878,23 @@
 
     $('btnRefreshJobs').addEventListener('click', () => loadJobs().catch(e => showAdminError(e.message)));
 
+    if ($('btnFilterPhotoJobs')) {
+      $('btnFilterPhotoJobs').addEventListener('click', () => {
+        document.querySelectorAll('#queueFilters .chip').forEach(c => {
+          c.classList.toggle('active', c.dataset.filter === 'passport');
+        });
+        state.filter = 'passport';
+        renderJobs();
+      });
+    }
+
     // Save Rates & Shop Info
     $('btnSaveRates').addEventListener('click', () => saveSettingsPatch({
       shopName: $('s_shopName').value,
       shopTagline: $('s_shopTagline').value,
       rateBW: parseFloat($('s_rateBW').value),
       rateColor: parseFloat($('s_rateColor').value),
+      ratePassportPerSet: parseFloat($('s_ratePassportPerSet').value),
       currencySymbol: $('s_currencySymbol').value,
       billingUnit: $('s_billingUnit').value,
       defaultColorMode: $('s_defaultColorMode').value,

@@ -1,10 +1,10 @@
 /**
  * Touch-friendly HTML5 Canvas Document Cropper & Rotator.
- * Supports mouse & phone touch gestures, drag corners to resize, drag center to move,
- * 90-degree Left/Right rotation, aspect ratio presets (Free, A4, ID Card, Passport),
- * strict aspect-ratio locking (zero distortion for 1.2×1.5" Passport photos!),
- * subtle head/shoulders alignment guide in Passport mode,
- * and high-resolution JPEG export ready for silent Windows printing.
+ * Supports:
+ * - Freehand rectangle crop (A4 / ID Card)
+ * - 4-Corner freehand perspective crop (straighten tilted ID Card photos!)
+ * - Strictly locked aspect ratio crop (Passport 1.2 : 1.5 with face oval guide)
+ * - 90-degree Left/Right rotation & high-res JPEG/Canvas export
  */
 (function (global) {
   'use strict';
@@ -15,34 +15,33 @@
       this.ctx = canvas.getContext('2d');
       this.sourceImg = null;
       this.rotation = 0; // 0, 90, 180, 270
-      this.aspectRatio = null; // null = free, or width/height in actual image pixels
-      this.lockAspect = false; // true = never allow freehand distortion
-      this.guideType = null; // 'passport' | 'id' | null
-      // Crop rect in normalized [0..1] coordinates of rotated image
+      this.aspectRatio = null; // null = free, or width/height (e.g. 1.2/1.5 = 0.8)
+      this.cropMode = 'rect'; // 'rect' | 'quad'
+      this.showFaceGuide = false;
+
+      // Rectangle crop in normalized [0..1] coordinates of rotated image
       this.crop = { x: 0.03, y: 0.03, w: 0.94, h: 0.94 };
-      // Display transform cache
+      // 4-Corner perspective quad in normalized [0..1] coordinates: [NW, NE, SE, SW]
+      this.quad = [
+        { x: 0.08, y: 0.08 },
+        { x: 0.92, y: 0.08 },
+        { x: 0.92, y: 0.92 },
+        { x: 0.08, y: 0.92 }
+      ];
+
       this.imgRect = { x: 0, y: 0, w: 0, h: 0 };
       this.dragState = null;
 
       this._bindEvents();
     }
 
-    loadImage(src, opts = {}) {
+    loadImage(src) {
       return new Promise((resolve, reject) => {
         const img = new Image();
         img.crossOrigin = 'anonymous';
         img.onload = () => {
           this.sourceImg = img;
           this.rotation = 0;
-          if (opts.aspectRatio !== undefined) {
-            this.aspectRatio = opts.aspectRatio || null;
-          }
-          if (opts.lockAspect !== undefined) {
-            this.lockAspect = Boolean(opts.lockAspect);
-          }
-          if (opts.guideType !== undefined) {
-            this.guideType = opts.guideType || null;
-          }
           this.resetCrop();
           this.render();
           resolve();
@@ -61,6 +60,22 @@
       };
     }
 
+    setCropMode(mode) {
+      this.cropMode = mode === 'quad' ? 'quad' : 'rect';
+      if (this.cropMode === 'quad') {
+        this.aspectRatio = null;
+        // Initialize quad from current rect if user switched from rect
+        const c = this.crop;
+        this.quad = [
+          { x: c.x, y: c.y },
+          { x: c.x + c.w, y: c.y },
+          { x: c.x + c.w, y: c.y + c.h },
+          { x: c.x, y: c.y + c.h }
+        ];
+      }
+      this.render();
+    }
+
     rotate(deltaDeg) {
       this.rotation = (this.rotation + deltaDeg + 360) % 360;
       this.resetCrop();
@@ -68,42 +83,51 @@
     }
 
     resetCrop() {
+      if (this.cropMode === 'quad') {
+        this.quad = [
+          { x: 0.06, y: 0.06 },
+          { x: 0.94, y: 0.06 },
+          { x: 0.94, y: 0.94 },
+          { x: 0.06, y: 0.94 }
+        ];
+        this.render();
+        return;
+      }
+      this.crop = { x: 0.02, y: 0.02, w: 0.96, h: 0.96 };
       if (this.aspectRatio) {
         this.applyAspect(this.aspectRatio);
       } else {
-        this.crop = { x: 0, y: 0, w: 1, h: 1 };
         this.render();
       }
     }
 
-    setAspect(ratio, opts = {}) {
+    setAspect(ratio) {
       this.aspectRatio = ratio || null;
-      if (opts.lockAspect !== undefined) this.lockAspect = Boolean(opts.lockAspect);
-      if (opts.guideType !== undefined) this.guideType = opts.guideType || null;
       if (this.aspectRatio) {
+        this.cropMode = 'rect';
         this.applyAspect(this.aspectRatio);
-      } else {
-        this.render();
       }
+      this.render();
     }
 
     applyAspect(ratio) {
       const sz = this.getRotatedSize();
       const imgRatio = sz.w / sz.h;
-      const fill = 0.92;
-      let w = fill;
+      let w = 0.86;
       let h = (w * imgRatio) / ratio;
-      if (h > fill) {
-        h = fill;
+      if (h > 0.9) {
+        h = 0.9;
         w = (h * ratio) / imgRatio;
       }
-      w = Math.max(0.05, Math.min(1, w));
-      h = Math.max(0.05, Math.min(1, h));
+      if (w > 0.94) {
+        w = 0.94;
+        h = (w * imgRatio) / ratio;
+      }
       this.crop = {
         x: (1 - w) / 2,
         y: (1 - h) / 2,
-        w,
-        h
+        w: Math.max(0.1, Math.min(1, w)),
+        h: Math.max(0.1, Math.min(1, h))
       };
       this.render();
     }
@@ -132,7 +156,7 @@
 
       if (!this.sourceImg) return;
 
-      const pad = 20;
+      const pad = 22;
       const availW = cssW - pad * 2;
       const availH = cssH - pad * 2;
       const rotSz = this.getRotatedSize();
@@ -154,21 +178,91 @@
       }
       ctx.restore();
 
-      // Crop rectangle in screen pixels
+      if (this.cropMode === 'quad') {
+        this._renderQuadOverlay(ctx, ox, oy, drawW, drawH);
+      } else {
+        this._renderRectOverlay(ctx, ox, oy, drawW, drawH);
+      }
+    }
+
+    _renderQuadOverlay(ctx, ox, oy, drawW, drawH) {
+      const pts = this.quad.map(p => ({ x: ox + p.x * drawW, y: oy + p.y * drawH }));
+
+      // Darken everything outside the polygon using evenodd fill
+      ctx.save();
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.62)';
+      ctx.beginPath();
+      ctx.rect(ox, oy, drawW, drawH);
+      ctx.moveTo(pts[0].x, pts[0].y);
+      ctx.lineTo(pts[1].x, pts[1].y);
+      ctx.lineTo(pts[2].x, pts[2].y);
+      ctx.lineTo(pts[3].x, pts[3].y);
+      ctx.closePath();
+      ctx.fill('evenodd');
+      ctx.restore();
+
+      // Polygon border
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      ctx.lineTo(pts[1].x, pts[1].y);
+      ctx.lineTo(pts[2].x, pts[2].y);
+      ctx.lineTo(pts[3].x, pts[3].y);
+      ctx.closePath();
+      ctx.stroke();
+
+      // Faint cross guide lines inside quad
+      ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+      ctx.lineWidth = 1;
+      for (const t of [0.333, 0.666]) {
+        const lx1 = pts[0].x + (pts[1].x - pts[0].x) * t;
+        const ly1 = pts[0].y + (pts[1].y - pts[0].y) * t;
+        const lx2 = pts[3].x + (pts[2].x - pts[3].x) * t;
+        const ly2 = pts[3].y + (pts[2].y - pts[3].y) * t;
+        ctx.beginPath(); ctx.moveTo(lx1, ly1); ctx.lineTo(lx2, ly2); ctx.stroke();
+
+        const hx1 = pts[0].x + (pts[3].x - pts[0].x) * t;
+        const hy1 = pts[0].y + (pts[3].y - pts[0].y) * t;
+        const hx2 = pts[1].x + (pts[2].x - pts[1].x) * t;
+        const hy2 = pts[1].y + (pts[2].y - pts[1].y) * t;
+        ctx.beginPath(); ctx.moveTo(hx1, hy1); ctx.lineTo(hx2, hy2); ctx.stroke();
+      }
+
+      // Draggable circular corner knobs
+      const labels = ['1', '2', '3', '4'];
+      pts.forEach((p, idx) => {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 13, 0, Math.PI * 2);
+        ctx.fillStyle = '#0ea5e9';
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 11px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(labels[idx], p.x, p.y + 0.5);
+      });
+    }
+
+    _renderRectOverlay(ctx, ox, oy, drawW, drawH) {
       const cx = ox + this.crop.x * drawW;
       const cy = oy + this.crop.y * drawH;
       const cw = this.crop.w * drawW;
       const ch = this.crop.h * drawH;
 
       // Darken outer region
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
-      ctx.fillRect(ox, oy, drawW, Math.max(0, cy - oy));
-      ctx.fillRect(ox, cy + ch, drawW, Math.max(0, oy + drawH - (cy + ch)));
-      ctx.fillRect(ox, cy, Math.max(0, cx - ox), ch);
-      ctx.fillRect(cx + cw, cy, Math.max(0, ox + drawW - (cx + cw)), ch);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.62)';
+      ctx.fillRect(ox, oy, drawW, cy - oy);
+      ctx.fillRect(ox, cy + ch, drawW, oy + drawH - (cy + ch));
+      ctx.fillRect(ox, cy, cx - ox, ch);
+      ctx.fillRect(cx + cw, cy, ox + drawW - (cx + cw), ch);
 
-      // Crop border (amber/green highlight when strictly locked so user sees lock clearly)
-      ctx.strokeStyle = this.guideType === 'passport' ? '#10b981' : '#3b82f6';
+      // Crop border
+      ctx.strokeStyle = this.showFaceGuide ? '#10b981' : '#3b82f6';
       ctx.lineWidth = 2.5;
       ctx.strokeRect(cx, cy, cw, ch);
 
@@ -186,31 +280,41 @@
       ctx.lineTo(cx + cw, cy + (2 * ch) / 3);
       ctx.stroke();
 
-      // Passport head & shoulders guide overlay
-      if (this.guideType === 'passport') {
+      // Studio Face/Head alignment oval guide for Passport Photos
+      if (this.showFaceGuide) {
         ctx.save();
-        ctx.strokeStyle = 'rgba(16, 185, 129, 0.85)';
-        ctx.lineWidth = 1.6;
-        ctx.setLineDash([5, 4]);
-        // Center vertical symmetry line
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.lineWidth = 1.8;
+        ctx.setLineDash([6, 5]);
+        // Head oval
+        const rx = cw * 0.28;
+        const ry = ch * 0.27;
+        const headCx = cx + cw * 0.5;
+        const headCy = cy + ch * 0.41;
         ctx.beginPath();
-        ctx.moveTo(cx + cw / 2, cy + ch * 0.08);
-        ctx.lineTo(cx + cw / 2, cy + ch * 0.92);
+        ctx.ellipse(headCx, headCy, rx, ry, 0, 0, Math.PI * 2);
         ctx.stroke();
-        // Face oval guide
+
+        // Subtle shoulder guide arc
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
         ctx.beginPath();
-        ctx.ellipse(cx + cw / 2, cy + ch * 0.42, cw * 0.27, ch * 0.26, 0, 0, Math.PI * 2);
+        ctx.moveTo(cx + cw * 0.1, cy + ch * 0.96);
+        ctx.quadraticCurveTo(headCx, cy + ch * 0.64, cx + cw * 0.9, cy + ch * 0.96);
         ctx.stroke();
-        // Shoulder guideline
-        ctx.beginPath();
-        ctx.moveTo(cx + cw * 0.12, cy + ch * 0.84);
-        ctx.quadraticCurveTo(cx + cw / 2, cy + ch * 0.69, cx + cw * 0.88, cy + ch * 0.84);
-        ctx.stroke();
+
+        // Ratio badge inside top-left
         ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(16, 185, 129, 0.9)';
+        ctx.fillRect(cx + 6, cy + 6, 74, 20);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 11px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('1.2 × 1.5', cx + 43, cy + 16);
         ctx.restore();
       }
 
-      // Corner L-handles (large and crisp for touch!)
+      // Corner L-handles
       const handles = [
         [cx, cy, 1, 1],
         [cx + cw, cy, -1, 1],
@@ -241,11 +345,21 @@
 
     _hitTest(px, py) {
       const r = this.imgRect;
+      if (this.cropMode === 'quad') {
+        const tol = 30;
+        for (let i = 0; i < 4; i++) {
+          const hx = r.x + this.quad[i].x * r.w;
+          const hy = r.y + this.quad[i].y * r.h;
+          if (Math.hypot(px - hx, py - hy) < tol) return `q${i}`;
+        }
+        return null;
+      }
+
       const cx = r.x + this.crop.x * r.w;
       const cy = r.y + this.crop.y * r.h;
       const cw = this.crop.w * r.w;
       const ch = this.crop.h * r.h;
-      const tol = 30;
+      const tol = 28;
 
       if (Math.hypot(px - cx, py - cy) < tol) return 'nw';
       if (Math.hypot(px - (cx + cw), py - cy) < tol) return 'ne';
@@ -265,7 +379,8 @@
         mode,
         startX: p.x,
         startY: p.y,
-        orig: { ...this.crop }
+        orig: { ...this.crop },
+        origQuad: this.quad.map(q => ({ ...q }))
       };
     };
 
@@ -276,68 +391,73 @@
       const r = this.imgRect;
       const dx = (p.x - this.dragState.startX) / r.w;
       const dy = (p.y - this.dragState.startY) / r.h;
-      const o = this.dragState.orig;
-      const minSz = 0.08;
-      const mode = this.dragState.mode;
 
-      if (mode === 'move') {
-        this.crop = {
-          x: Math.max(0, Math.min(1 - o.w, o.x + dx)),
-          y: Math.max(0, Math.min(1 - o.h, o.y + dy)),
-          w: o.w,
-          h: o.h
+      if (this.dragState.mode.startsWith('q')) {
+        const idx = parseInt(this.dragState.mode.slice(1), 10);
+        const oq = this.dragState.origQuad[idx];
+        this.quad[idx] = {
+          x: Math.max(0, Math.min(1, oq.x + dx)),
+          y: Math.max(0, Math.min(1, oq.y + dy))
         };
         this.render();
         return;
       }
 
-      if (this.aspectRatio) {
-        // Strict mathematically exact corner-anchored aspect-ratio resize!
-        // Zero stretching or out-of-bounds clamping distortion possible.
+      const o = this.dragState.orig;
+      const minSz = 0.08;
+      let { x, y, w, h } = o;
+
+      if (this.dragState.mode === 'move') {
+        x = Math.max(0, Math.min(1 - w, o.x + dx));
+        y = Math.max(0, Math.min(1 - h, o.y + dy));
+      } else if (this.aspectRatio) {
+        // Strictly lock aspect ratio when preset is active (e.g., Passport 1.2 : 1.5)
         const rotSz = this.getRotatedSize();
         const imgRatio = rotSz.w / rotSz.h;
-        // Relationship in normalized coordinates: (w / h) = aspectRatio / imgRatio
-        const normRatio = this.aspectRatio / imgRatio;
+        const k = imgRatio / this.aspectRatio; // h = w * k
+        const mode = this.dragState.mode;
+        const anchorX = mode.includes('w') ? o.x + o.w : o.x;
+        const anchorY = mode.includes('n') ? o.y + o.h : o.y;
 
-        const isWest = mode.includes('w');
-        const isNorth = mode.includes('n');
-        const anchorX = isWest ? o.x + o.w : o.x;
-        const anchorY = isNorth ? o.y + o.h : o.y;
+        const maxWByX = mode.includes('w') ? anchorX : 1 - anchorX;
+        const maxHByY = mode.includes('n') ? anchorY : 1 - anchorY;
+        const maxW = Math.min(maxWByX, maxHByY / k);
 
-        // Maximum width/height allowed inside [0..1] from anchor corner
-        const maxAvailW = isWest ? anchorX : 1 - anchorX;
-        const maxAvailH = isNorth ? anchorY : 1 - anchorY;
-        const maxW = Math.min(maxAvailW, maxAvailH * normRatio);
-        const minW = Math.max(minSz, minSz * normRatio);
+        const targetW = mode.includes('w') ? o.w - dx : o.w + dx;
+        const targetH = mode.includes('n') ? o.h - dy : o.h + dy;
+        let newW = Math.abs(dx) >= Math.abs(dy) ? targetW : targetH / k;
+        newW = Math.max(minSz, Math.min(maxW, newW));
+        const newH = newW * k;
 
-        // Drive size from whichever axis moved further
-        const rawW = isWest ? (o.x + o.w) - (o.x + dx) : (o.x + o.w + dx) - o.x;
-        const rawH = isNorth ? (o.y + o.h) - (o.y + dy) : (o.y + o.h + dy) - o.y;
-        const drivenByW = Math.abs(rawW - o.w) >= Math.abs((rawH - o.h) * normRatio);
-        let newW = drivenByW ? rawW : rawH * normRatio;
-        newW = Math.max(Math.min(minW, maxW), Math.min(maxW, newW));
-        const newH = newW / normRatio;
+        if (newH < minSz) {
+          w = Math.min(maxW, minSz / k);
+          h = w * k;
+        } else {
+          w = newW;
+          h = newH;
+        }
 
-        const newX = isWest ? anchorX - newW : anchorX;
-        const newY = isNorth ? anchorY - newH : anchorY;
+        x = mode.includes('w') ? anchorX - w : anchorX;
+        y = mode.includes('n') ? anchorY - h : anchorY;
+      } else {
+        // Freehand rectangle resize
+        let left = o.x;
+        let top = o.y;
+        let right = o.x + o.w;
+        let bottom = o.y + o.h;
 
-        this.crop = { x: newX, y: newY, w: newW, h: newH };
-        this.render();
-        return;
+        if (this.dragState.mode.includes('w')) left = Math.max(0, Math.min(right - minSz, o.x + dx));
+        if (this.dragState.mode.includes('e')) right = Math.min(1, Math.max(left + minSz, o.x + o.w + dx));
+        if (this.dragState.mode.includes('n')) top = Math.max(0, Math.min(bottom - minSz, o.y + dy));
+        if (this.dragState.mode.includes('s')) bottom = Math.min(1, Math.max(top + minSz, o.y + o.h + dy));
+
+        x = left;
+        y = top;
+        w = right - left;
+        h = bottom - top;
       }
 
-      // Freehand crop
-      let left = o.x;
-      let top = o.y;
-      let right = o.x + o.w;
-      let bottom = o.y + o.h;
-
-      if (mode.includes('w')) left = Math.max(0, Math.min(right - minSz, o.x + dx));
-      if (mode.includes('e')) right = Math.min(1, Math.max(left + minSz, o.x + o.w + dx));
-      if (mode.includes('n')) top = Math.max(0, Math.min(bottom - minSz, o.y + dy));
-      if (mode.includes('s')) bottom = Math.min(1, Math.max(top + minSz, o.y + o.h + dy));
-
-      this.crop = { x: left, y: top, w: right - left, h: bottom - top };
+      this.crop = { x, y, w, h };
       this.render();
     };
 
@@ -358,64 +478,182 @@
       });
     }
 
+    _renderRotatedSource() {
+      const rotSz = this.getRotatedSize();
+      const rotCanvas = document.createElement('canvas');
+      rotCanvas.width = rotSz.w;
+      rotCanvas.height = rotSz.h;
+      const rctx = rotCanvas.getContext('2d');
+      rctx.fillStyle = '#ffffff';
+      rctx.fillRect(0, 0, rotSz.w, rotSz.h);
+      rctx.save();
+      rctx.translate(rotSz.w / 2, rotSz.h / 2);
+      rctx.rotate((this.rotation * Math.PI) / 180);
+      rctx.drawImage(this.sourceImg, -this.sourceImg.naturalWidth / 2, -this.sourceImg.naturalHeight / 2);
+      rctx.restore();
+      return { rotCanvas, rotSz };
+    }
+
     /**
-     * Render the cropped & rotated full-resolution image to a JPEG Blob.
-     * Pass exactSize = { width, height } (e.g. { width: 720, height: 900 } for Passport 1.2×1.5")
-     * for razor-sharp exact-ratio output.
+     * Solve 8x8 linear system (Gaussian elimination) for projective homography.
+     * Maps unit rectangle destination (0,0)-(w,0)-(w,h)-(0,h) -> source quad [p0,p1,p2,p3].
      */
-    exportBlob(maxDim = 2400, quality = 0.92, exactSize = null) {
-      return new Promise((resolve, reject) => {
-        if (!this.sourceImg) return reject(new Error('No image loaded'));
-
-        // Step 1: full rotated image onto offscreen canvas
-        const rotSz = this.getRotatedSize();
-        const rotCanvas = document.createElement('canvas');
-        rotCanvas.width = rotSz.w;
-        rotCanvas.height = rotSz.h;
-        const rctx = rotCanvas.getContext('2d');
-        rctx.fillStyle = '#ffffff';
-        rctx.fillRect(0, 0, rotSz.w, rotSz.h);
-        rctx.save();
-        rctx.translate(rotSz.w / 2, rotSz.h / 2);
-        rctx.rotate((this.rotation * Math.PI) / 180);
-        rctx.drawImage(this.sourceImg, -this.sourceImg.naturalWidth / 2, -this.sourceImg.naturalHeight / 2);
-        rctx.restore();
-
-        // Step 2: slice crop rectangle
-        const sx = Math.max(0, Math.round(this.crop.x * rotSz.w));
-        const sy = Math.max(0, Math.round(this.crop.y * rotSz.h));
-        const sw = Math.max(10, Math.min(rotSz.w - sx, Math.round(this.crop.w * rotSz.w)));
-        const sh = Math.max(10, Math.min(rotSz.h - sy, Math.round(this.crop.h * rotSz.h)));
-
-        let outW = sw;
-        let outH = sh;
-        if (exactSize && exactSize.width && exactSize.height) {
-          outW = Math.round(exactSize.width);
-          outH = Math.round(exactSize.height);
-        } else if (Math.max(outW, outH) > maxDim) {
-          const scale = maxDim / Math.max(outW, outH);
-          outW = Math.round(outW * scale);
-          outH = Math.round(outH * scale);
+    _computeHomography(dstPts, srcPts) {
+      const A = [];
+      const b = [];
+      for (let i = 0; i < 4; i++) {
+        const dx = dstPts[i].x, dy = dstPts[i].y;
+        const sx = srcPts[i].x, sy = srcPts[i].y;
+        A.push([dx, dy, 1, 0, 0, 0, -sx * dx, -sx * dy]);
+        b.push(sx);
+        A.push([0, 0, 0, dx, dy, 1, -sy * dx, -sy * dy]);
+        b.push(sy);
+      }
+      // Gaussian elimination with partial pivoting
+      const n = 8;
+      for (let i = 0; i < n; i++) {
+        let maxRow = i;
+        for (let k = i + 1; k < n; k++) {
+          if (Math.abs(A[k][i]) > Math.abs(A[maxRow][i])) maxRow = k;
         }
+        [A[i], A[maxRow]] = [A[maxRow], A[i]];
+        [b[i], b[maxRow]] = [b[maxRow], b[i]];
+        const pivot = A[i][i] || 1e-12;
+        for (let k = i + 1; k < n; k++) {
+          const factor = A[k][i] / pivot;
+          for (let j = i; j < n; j++) A[k][j] -= factor * A[i][j];
+          b[k] -= factor * b[i];
+        }
+      }
+      const x = new Array(n).fill(0);
+      for (let i = n - 1; i >= 0; i--) {
+        let sum = b[i];
+        for (let j = i + 1; j < n; j++) sum -= A[i][j] * x[j];
+        x[i] = sum / (A[i][i] || 1e-12);
+      }
+      return x; // [h0, h1, h2, h3, h4, h5, h6, h7], h8 = 1
+    }
+
+    /**
+     * Render cropped & rotated image to a crisp Canvas.
+     */
+    exportCanvas(maxDim = 2400) {
+      if (!this.sourceImg) throw new Error('No image loaded');
+      const { rotCanvas, rotSz } = this._renderRotatedSource();
+
+      if (this.cropMode === 'quad') {
+        const srcPts = this.quad.map(p => ({ x: p.x * rotSz.w, y: p.y * rotSz.h }));
+        const topW = Math.hypot(srcPts[1].x - srcPts[0].x, srcPts[1].y - srcPts[0].y);
+        const botW = Math.hypot(srcPts[2].x - srcPts[3].x, srcPts[2].y - srcPts[3].y);
+        const leftH = Math.hypot(srcPts[3].x - srcPts[0].x, srcPts[3].y - srcPts[0].y);
+        const rightH = Math.hypot(srcPts[2].x - srcPts[1].x, srcPts[2].y - srcPts[1].y);
+
+        let outW = Math.max(40, Math.round((topW + botW) / 2));
+        let outH = Math.max(40, Math.round((leftH + rightH) / 2));
+        const maxSide = Math.min(maxDim, 1800);
+        if (Math.max(outW, outH) > maxSide) {
+          const s = maxSide / Math.max(outW, outH);
+          outW = Math.round(outW * s);
+          outH = Math.round(outH * s);
+        }
+
+        const dstPts = [
+          { x: 0, y: 0 },
+          { x: outW, y: 0 },
+          { x: outW, y: outH },
+          { x: 0, y: outH }
+        ];
+        const H = this._computeHomography(dstPts, srcPts);
+
+        const srcCtx = rotCanvas.getContext('2d');
+        const srcImgData = srcCtx.getImageData(0, 0, rotSz.w, rotSz.h);
+        const sData = srcImgData.data;
 
         const outCanvas = document.createElement('canvas');
         outCanvas.width = outW;
         outCanvas.height = outH;
         const octx = outCanvas.getContext('2d');
-        octx.fillStyle = '#ffffff';
-        octx.fillRect(0, 0, outW, outH);
-        octx.imageSmoothingEnabled = true;
-        octx.imageSmoothingQuality = 'high';
-        octx.drawImage(rotCanvas, sx, sy, sw, sh, 0, 0, outW, outH);
+        const outImgData = octx.createImageData(outW, outH);
+        const dData = outImgData.data;
 
-        outCanvas.toBlob(
-          blob => {
-            if (!blob) return reject(new Error('Failed to export cropped image'));
-            resolve(blob);
-          },
-          'image/jpeg',
-          quality
-        );
+        const sw = rotSz.w, sh = rotSz.h;
+        for (let y = 0; y < outH; y++) {
+          for (let x = 0; x < outW; x++) {
+            const denom = H[6] * x + H[7] * y + 1;
+            const sx = (H[0] * x + H[1] * y + H[2]) / denom;
+            const sy = (H[3] * x + H[4] * y + H[5]) / denom;
+            const dIdx = (y * outW + x) * 4;
+
+            if (sx >= 0 && sx < sw - 1 && sy >= 0 && sy < sh - 1) {
+              // Bilinear interpolation for razor-sharp text on ID cards
+              const x0 = sx | 0, y0 = sy | 0;
+              const fx = sx - x0, fy = sy - y0;
+              const i00 = (y0 * sw + x0) * 4;
+              const i10 = i00 + 4;
+              const i01 = i00 + sw * 4;
+              const i11 = i01 + 4;
+              const w00 = (1 - fx) * (1 - fy);
+              const w10 = fx * (1 - fy);
+              const w01 = (1 - fx) * fy;
+              const w11 = fx * fy;
+              dData[dIdx] = sData[i00] * w00 + sData[i10] * w10 + sData[i01] * w01 + sData[i11] * w11;
+              dData[dIdx + 1] = sData[i00 + 1] * w00 + sData[i10 + 1] * w10 + sData[i01 + 1] * w01 + sData[i11 + 1] * w11;
+              dData[dIdx + 2] = sData[i00 + 2] * w00 + sData[i10 + 2] * w10 + sData[i01 + 2] * w01 + sData[i11 + 2] * w11;
+              dData[dIdx + 3] = 255;
+            } else {
+              dData[dIdx] = 255;
+              dData[dIdx + 1] = 255;
+              dData[dIdx + 2] = 255;
+              dData[dIdx + 3] = 255;
+            }
+          }
+        }
+        octx.putImageData(outImgData, 0, 0);
+        return outCanvas;
+      }
+
+      // Standard rectangular crop
+      const sx = Math.max(0, Math.round(this.crop.x * rotSz.w));
+      const sy = Math.max(0, Math.round(this.crop.y * rotSz.h));
+      const sw = Math.max(10, Math.min(rotSz.w - sx, Math.round(this.crop.w * rotSz.w)));
+      const sh = Math.max(10, Math.min(rotSz.h - sy, Math.round(this.crop.h * rotSz.h)));
+
+      let outW = sw;
+      let outH = sh;
+      if (Math.max(outW, outH) > maxDim) {
+        const scale = maxDim / Math.max(outW, outH);
+        outW = Math.round(outW * scale);
+        outH = Math.round(outH * scale);
+      }
+
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = outW;
+      outCanvas.height = outH;
+      const octx = outCanvas.getContext('2d');
+      octx.fillStyle = '#ffffff';
+      octx.fillRect(0, 0, outW, outH);
+      octx.drawImage(rotCanvas, sx, sy, sw, sh, 0, 0, outW, outH);
+      return outCanvas;
+    }
+
+    /**
+     * Render the cropped & rotated full-resolution image to a JPEG Blob.
+     */
+    exportBlob(maxDim = 2400, quality = 0.92) {
+      return new Promise((resolve, reject) => {
+        try {
+          const outCanvas = this.exportCanvas(maxDim);
+          outCanvas.toBlob(
+            blob => {
+              if (!blob) return reject(new Error('Failed to export cropped image'));
+              resolve(blob);
+            },
+            'image/jpeg',
+            quality
+          );
+        } catch (err) {
+          reject(err);
+        }
       });
     }
   }

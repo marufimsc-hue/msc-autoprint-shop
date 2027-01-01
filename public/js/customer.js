@@ -6,36 +6,45 @@
     job: null,
     accessToken: '',
     currentStep: 1,
-    serviceType: 'a4', // 'a4' | 'id_card' | 'passport'
+    serviceType: null, // null | 'a4' | 'id_card' | 'passport'
     selectedMode: 'bw',
     copies: 1,
     editingPageId: null,
-    editingTarget: 'a4_page', // 'a4_page' | 'id_front' | 'id_back' | 'passport'
+    cropContext: 'a4', // 'a4' | 'id_front' | 'id_back' | 'passport'
     cropper: null,
     sse: null,
     pollTimer: null,
     currentUpiUrl: '',
-    // Local working images for ID Card & Passport A4 composition
+
+    // ID Card state
     idCard: {
-      frontRawUrl: '',
-      frontUrl: '',
-      frontImg: null,
-      backRawUrl: '',
-      backUrl: '',
-      backImg: null,
-      layout: 'vertical', // 'vertical' | 'horizontal'
-      showBorder: true
+      frontRawUrl: null,
+      frontCanvas: null,
+      backRawUrl: null,
+      backCanvas: null
     },
+
+    // Passport Photo Studio state
     passport: {
-      rawUrl: '',
-      url: '',
-      img: null,
-      count: 8,
-      showBorder: true
+      rawUrl: null,
+      croppedCanvas: null,
+      processedCanvas: null,
+      sets: 1, // 1..6 -> 6, 12, 18, 24, 30, 36 photos on portrait A4
+      bgRemoved: false,
+      alphaMask: null,
+      maskW: 0,
+      maskH: 0,
+      bgEngine: '',
+      bgColor: '#FFFFFF',
+      edgeSmooth: 22,
+      brightness: 0,
+      contrast: 0,
+      warmth: 0,
+      saturation: 0,
+      autoEnhanced: false
     }
   };
 
-  // Shortcuts
   const $ = id => document.getElementById(id);
 
   function showToast(msg, duration = 2600) {
@@ -54,6 +63,7 @@
     }
     el.textContent = msg;
     el.classList.remove('hidden');
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
   function fmtMoney(val) {
@@ -62,11 +72,9 @@
     return `${sym}${Number.isInteger(num) ? num : num.toFixed(2)}`;
   }
 
-  function formatBytes(b) {
-    if (!b) return '';
-    if (b < 1024) return b + ' B';
-    if (b < 1024 * 1024) return (b / 1024).toFixed(0) + ' KB';
-    return (b / 1024 / 1024).toFixed(1) + ' MB';
+  function getPassportSetRate() {
+    if (!state.config || state.config.ratePassportPerSet === undefined) return 20;
+    return Number(state.config.ratePassportPerSet);
   }
 
   async function api(url, opts = {}) {
@@ -81,7 +89,7 @@
   }
 
   // -------------------------------------------------------------------------
-  // Navigation & Steps
+  // Navigation & Service Picker
   // -------------------------------------------------------------------------
   function goToStep(step) {
     state.currentStep = step;
@@ -91,6 +99,24 @@
       const pill = $('pill-' + i);
       pill.classList.toggle('active', i === step);
       pill.classList.toggle('done', i < step);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function selectService(type) {
+    state.serviceType = type; // null | 'a4' | 'id_card' | 'passport'
+    showError('');
+    $('servicePickerView').classList.toggle('hidden', Boolean(type));
+    $('panelA4').classList.toggle('hidden', type !== 'a4');
+    $('panelIdCard').classList.toggle('hidden', type !== 'id_card');
+    $('panelPassport').classList.toggle('hidden', type !== 'passport');
+
+    if (type === 'id_card') {
+      renderIdSheetPreview();
+    } else if (type === 'passport') {
+      if (state.passport.croppedCanvas) {
+        renderPassportAll();
+      }
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -111,7 +137,12 @@
     $('copiesInput').max = state.config.maxCopies || 100;
     $('copiesHint').textContent = `Max ${state.config.maxCopies || 100} copies per order`;
 
+    // Update top-level price tags
+    if ($('tagA4Price')) $('tagA4Price').textContent = `From ${fmtMoney(state.config.rateBW)}`;
+    if ($('tagPassportPrice')) $('tagPassportPrice').textContent = `${fmtMoney(getPassportSetRate())} / 6`;
+
     renderPrinters();
+    updatePassportQtyUI();
     updatePricingUI();
   }
 
@@ -149,10 +180,14 @@
     const sel = $('printerSelect');
     const selectedOpt = sel.options[sel.selectedIndex];
     const supportsColor = !selectedOpt || selectedOpt.dataset.color !== '0';
-    $('modeColor').classList.toggle('disabled', !supportsColor);
-    if (!supportsColor && state.selectedMode === 'color') {
-      state.selectedMode = 'bw';
-      showToast('Selected printer supports Black & White only.');
+    if (state.serviceType === 'passport') {
+      state.selectedMode = 'color';
+    } else {
+      $('modeColor').classList.toggle('disabled', !supportsColor);
+      if (!supportsColor && state.selectedMode === 'color') {
+        state.selectedMode = 'bw';
+        showToast('Selected printer supports Black & White only.');
+      }
     }
     updateModeCards();
     updatePricingUI();
@@ -164,265 +199,73 @@
   }
 
   function getTotalPages() {
-    if (state.serviceType === 'id_card' || state.serviceType === 'passport') {
-      return 1; // Always composed onto 1 print-ready A4 sheet
-    }
+    if (state.serviceType === 'id_card' || state.serviceType === 'passport') return 1;
     if (!state.job || !state.job.pages) return 0;
     return state.job.pages.reduce((sum, p) => sum + (p.pageCount || 1), 0);
   }
 
-  function updateStep2ButtonState() {
-    let ready = false;
-    if (state.serviceType === 'a4') {
-      ready = Boolean(state.job && state.job.pages && state.job.pages.length > 0);
-    } else if (state.serviceType === 'id_card') {
-      ready = Boolean(state.idCard.frontImg || state.idCard.backImg);
-    } else if (state.serviceType === 'passport') {
-      ready = Boolean(state.passport.img);
-    }
-    $('btnToStep2').disabled = !ready;
-  }
+  function configureStep2ForService() {
+    const svc = state.serviceType || 'a4';
+    const isPassport = svc === 'passport';
+    const isId = svc === 'id_card';
 
-  function selectServiceType(type) {
-    if (!['a4', 'id_card', 'passport'].includes(type)) return;
-    state.serviceType = type;
-    showError('');
+    $('step2TypeBadge').className = isPassport ? 'badge badge-purple' : (isId ? 'badge badge-cyan' : 'badge badge-blue');
+    $('step2TypeBadge').textContent = isPassport
+      ? 'Passport Photo (Photo Paper)'
+      : (isId ? 'ID Card (1 A4)' : 'A4 Document');
 
-    ['svcA4', 'svcIdCard', 'svcPassport'].forEach(id => {
-      const el = $(id);
-      if (el) el.classList.toggle('selected', el.dataset.service === type);
-    });
+    $('passportStep2Notice').classList.toggle('hidden', !isPassport);
+    $('colorModeField').classList.toggle('hidden', isPassport);
+    $('copiesFieldLabel').textContent = isPassport ? 'Number of A4 Photo Sheets' : 'Number of Copies';
+    $('sumService').textContent = isPassport
+      ? `Passport Photo (${state.passport.sets * 6} photos / sheet)`
+      : (isId ? 'ID Card (Front & Back on A4)' : 'A4 Document');
 
-    $('workspaceA4').classList.toggle('hidden', type !== 'a4');
-    $('workspaceIdCard').classList.toggle('hidden', type !== 'id_card');
-    $('workspacePassport').classList.toggle('hidden', type !== 'passport');
-
-    if (type === 'id_card') {
-      renderIdCardPreview();
-    } else if (type === 'passport') {
-      // Passport photos are almost always printed in Color — auto-switch if supported
-      if (!$('modeColor').classList.contains('disabled')) {
-        state.selectedMode = 'color';
-        updateModeCards();
+    if (isPassport) {
+      state.selectedMode = 'color';
+      // Ensure a color-capable printer is selected if available
+      const sel = $('printerSelect');
+      if (sel.options[sel.selectedIndex] && sel.options[sel.selectedIndex].dataset.color === '0') {
+        for (let i = 0; i < sel.options.length; i++) {
+          if (sel.options[i].dataset.color !== '0') {
+            sel.selectedIndex = i;
+            break;
+          }
+        }
       }
-      renderPassportPreview();
     }
-
-    updateStep2ButtonState();
+    updateModeCards();
     updatePricingUI();
-  }
-
-  function renderIdCardPreview() {
-    const c = $('idCardPreviewCanvas');
-    if (!c || !window.SheetComposer) return;
-    window.SheetComposer.renderIdCardToCanvas(c, {
-      frontImg: state.idCard.frontImg,
-      backImg: state.idCard.backImg,
-      layout: state.idCard.layout,
-      showBorder: state.idCard.showBorder
-    });
-  }
-
-  function renderPassportPreview() {
-    const c = $('passportPreviewCanvas');
-    if (!c || !window.SheetComposer) return;
-    window.SheetComposer.renderPassportToCanvas(c, {
-      photoImg: state.passport.img,
-      count: state.passport.count,
-      showBorder: state.passport.showBorder
-    });
-    const lbl = $('passportPreviewLabel');
-    if (lbl) {
-      lbl.textContent = `Live A4 Sheet Preview (${state.passport.count} Photos • 1.2 × 1.5 in each)`;
-    }
-  }
-
-  function updateIdSlotUI(side) {
-    const isFront = side === 'front';
-    const url = isFront ? state.idCard.frontUrl : state.idCard.backUrl;
-    const slot = $(isFront ? 'idFrontSlot' : 'idBackSlot');
-    const prev = $(isFront ? 'idFrontPreview' : 'idBackPreview');
-    const acts = $(isFront ? 'idFrontActions' : 'idBackActions');
-    slot.classList.toggle('has-file', Boolean(url));
-    acts.classList.toggle('hidden', !url);
-    prev.innerHTML = '';
-    if (url) {
-      const img = document.createElement('img');
-      img.src = url;
-      img.alt = isFront ? 'ID Front' : 'ID Back';
-      img.style.cursor = 'pointer';
-      img.addEventListener('click', () => openSlotCropper(isFront ? 'id_front' : 'id_back'));
-      prev.appendChild(img);
-    } else {
-      prev.textContent = 'No image uploaded';
-    }
-    renderIdCardPreview();
-    updateStep2ButtonState();
-  }
-
-  function updatePassportUI() {
-    const url = state.passport.url;
-    const slot = $('passportSlot');
-    const prev = $('passportPreview');
-    const acts = $('passportActions');
-    slot.classList.toggle('has-file', Boolean(url));
-    acts.classList.toggle('hidden', !url);
-    prev.innerHTML = '';
-    if (url) {
-      const img = document.createElement('img');
-      img.src = url;
-      img.alt = 'Passport Photo';
-      img.style.cursor = 'pointer';
-      img.addEventListener('click', () => openSlotCropper('passport'));
-      prev.appendChild(img);
-    } else {
-      prev.innerHTML = '1.2 × 1.5 in<br/>No photo';
-    }
-    renderPassportPreview();
-    updateStep2ButtonState();
-  }
-
-  async function handleSlotFilePicked(target, file) {
-    if (!file) return;
-    showError('');
-    try {
-      let url = '';
-      if (file.type === 'image/webp' || file.name.toLowerCase().endsWith('.webp')) {
-        const jpgBlob = await convertImageFileToJpeg(file);
-        url = URL.createObjectURL(jpgBlob);
-      } else {
-        url = URL.createObjectURL(file);
-      }
-      const img = await window.SheetComposer.loadImg(url);
-      if (target === 'id_front') {
-        if (state.idCard.frontRawUrl) URL.revokeObjectURL(state.idCard.frontRawUrl);
-        if (state.idCard.frontUrl && state.idCard.frontUrl !== state.idCard.frontRawUrl) URL.revokeObjectURL(state.idCard.frontUrl);
-        state.idCard.frontRawUrl = url;
-        state.idCard.frontUrl = url;
-        state.idCard.frontImg = img;
-        updateIdSlotUI('front');
-        openSlotCropper('id_front');
-      } else if (target === 'id_back') {
-        if (state.idCard.backRawUrl) URL.revokeObjectURL(state.idCard.backRawUrl);
-        if (state.idCard.backUrl && state.idCard.backUrl !== state.idCard.backRawUrl) URL.revokeObjectURL(state.idCard.backUrl);
-        state.idCard.backRawUrl = url;
-        state.idCard.backUrl = url;
-        state.idCard.backImg = img;
-        updateIdSlotUI('back');
-        openSlotCropper('id_back');
-      } else if (target === 'passport') {
-        if (state.passport.rawUrl) URL.revokeObjectURL(state.passport.rawUrl);
-        if (state.passport.url && state.passport.url !== state.passport.rawUrl) URL.revokeObjectURL(state.passport.url);
-        state.passport.rawUrl = url;
-        state.passport.url = url;
-        state.passport.img = img;
-        updatePassportUI();
-        // Auto-open strictly locked 1.2 × 1.5 in cropper right away!
-        openSlotCropper('passport');
-      }
-    } catch (err) {
-      showError(err.message);
-    }
-  }
-
-  function removeSlotFile(target) {
-    if (target === 'id_front') {
-      if (state.idCard.frontRawUrl) URL.revokeObjectURL(state.idCard.frontRawUrl);
-      if (state.idCard.frontUrl && state.idCard.frontUrl !== state.idCard.frontRawUrl) URL.revokeObjectURL(state.idCard.frontUrl);
-      state.idCard.frontRawUrl = '';
-      state.idCard.frontUrl = '';
-      state.idCard.frontImg = null;
-      updateIdSlotUI('front');
-    } else if (target === 'id_back') {
-      if (state.idCard.backRawUrl) URL.revokeObjectURL(state.idCard.backRawUrl);
-      if (state.idCard.backUrl && state.idCard.backUrl !== state.idCard.backRawUrl) URL.revokeObjectURL(state.idCard.backUrl);
-      state.idCard.backRawUrl = '';
-      state.idCard.backUrl = '';
-      state.idCard.backImg = null;
-      updateIdSlotUI('back');
-    } else if (target === 'passport') {
-      if (state.passport.rawUrl) URL.revokeObjectURL(state.passport.rawUrl);
-      if (state.passport.url && state.passport.url !== state.passport.rawUrl) URL.revokeObjectURL(state.passport.url);
-      state.passport.rawUrl = '';
-      state.passport.url = '';
-      state.passport.img = null;
-      updatePassportUI();
-    }
-  }
-
-  async function uploadComposedSheetAndProceed() {
-    const prog = $('composeProgress');
-    const btn = $('btnToStep2');
-    btn.disabled = true;
-    prog.classList.remove('hidden');
-    prog.textContent = state.serviceType === 'passport'
-      ? `Generating ${state.passport.count} Passport Photos (1.2 × 1.5 in) on A4...`
-      : 'Generating ID Card A4 Print Sheet...';
-    showError('');
-
-    try {
-      await ensureDraftJob();
-
-      // Clear any previous pages in this draft job so switching layouts replaces cleanly
-      const oldPages = (state.job.pages || []).slice();
-      for (const old of oldPages) {
-        const dRes = await api(`/api/jobs/${state.job.id}/files/${old.id}`, { method: 'DELETE' });
-        state.job = dRes.job;
-      }
-
-      const offCanvas = document.createElement('canvas');
-      let fileName = 'document_a4.jpg';
-      if (state.serviceType === 'id_card') {
-        window.SheetComposer.renderIdCardToCanvas(offCanvas, {
-          frontImg: state.idCard.frontImg,
-          backImg: state.idCard.backImg,
-          layout: state.idCard.layout,
-          showBorder: state.idCard.showBorder
-        });
-        fileName = `id_card_${state.idCard.layout}_a4.jpg`;
-      } else if (state.serviceType === 'passport') {
-        window.SheetComposer.renderPassportToCanvas(offCanvas, {
-          photoImg: state.passport.img,
-          count: state.passport.count,
-          showBorder: state.passport.showBorder
-        });
-        fileName = `passport_1.2x1.5_${state.passport.count}_a4.jpg`;
-      }
-
-      const blob = await window.SheetComposer.canvasToJpegBlob(offCanvas, 0.93);
-      const upRes = await api(`/api/jobs/${state.job.id}/files`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'image/jpeg',
-          'X-File-Name': encodeURIComponent(fileName),
-          'X-Page-Count': '1'
-        },
-        body: blob
-      });
-      state.job = upRes.job;
-      prog.classList.add('hidden');
-      updatePricingUI();
-      goToStep(2);
-    } catch (err) {
-      prog.classList.add('hidden');
-      showError(err.message);
-    } finally {
-      updateStep2ButtonState();
-    }
   }
 
   function updatePricingUI() {
     if (!state.config) return;
+    const isPassport = state.serviceType === 'passport';
+    const copies = Math.max(1, parseInt($('copiesInput').value, 10) || 1);
+
+    if (isPassport) {
+      const rateSet = getPassportSetRate();
+      const sets = state.passport.sets;
+      const total = Math.round(sets * rateSet * copies * 100) / 100;
+      $('sumPagesLabel').textContent = 'Photos per Sheet';
+      $('sumPages').textContent = `${sets * 6} photos (${sets} row${sets === 1 ? '' : 's'})`;
+      $('sumCopies').textContent = copies;
+      $('sumMode').textContent = 'Color • Photo Paper';
+      $('sumRate').textContent = `${fmtMoney(rateSet)} / 6 photos`;
+      $('sumTotal').textContent = fmtMoney(total);
+      return;
+    }
+
     const unitLabel = state.config.billingUnit === 'per_copy' ? 'copy' : 'page';
     $('priceBWLabel').textContent = `${fmtMoney(state.config.rateBW)} / ${unitLabel}`;
     $('priceColorLabel').textContent = `${fmtMoney(state.config.rateColor)} / ${unitLabel}`;
 
     const pages = Math.max(1, getTotalPages());
-    const copies = Math.max(1, parseInt($('copiesInput').value, 10) || 1);
     const rate = state.selectedMode === 'color' ? Number(state.config.rateColor) : Number(state.config.rateBW);
     const units = state.config.billingUnit === 'per_copy' ? copies : pages * copies;
     const total = Math.round(units * rate * 100) / 100;
 
+    $('sumPagesLabel').textContent = 'Total Pages';
     $('sumPages').textContent = pages;
     $('sumCopies').textContent = copies;
     $('sumMode').textContent = state.selectedMode === 'color' ? 'Color Print' : 'Black & White';
@@ -431,13 +274,68 @@
   }
 
   // -------------------------------------------------------------------------
-  // Step 1: File Upload, List, Remove, Crop & Rotate
+  // Shared Helpers for Image Loading & Conversion
+  // -------------------------------------------------------------------------
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('Could not read image file'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function convertImageFileToJpeg(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0);
+        URL.revokeObjectURL(url);
+        c.toBlob(b => (b ? resolve(b) : reject(new Error('Image conversion failed'))), 'image/jpeg', 0.92);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error('Could not read image file'));
+      };
+      img.src = url;
+    });
+  }
+
+  async function replaceJobPagesWithBlob(blob, fileName) {
+    await ensureDraftJob();
+    // Clear any previously uploaded pages on this draft job so switching services stays clean
+    const existing = [...(state.job.pages || [])];
+    for (const pg of existing) {
+      const res = await api(`/api/jobs/${state.job.id}/files/${pg.id}`, { method: 'DELETE' });
+      state.job = res.job;
+    }
+    const res = await api(`/api/jobs/${state.job.id}/files`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'image/jpeg',
+        'X-File-Name': encodeURIComponent(fileName),
+        'X-Page-Count': '1'
+      },
+      body: blob
+    });
+    state.job = res.job;
+  }
+
+  // -------------------------------------------------------------------------
+  // OPTION 1: A4 Document Upload, List, Remove, Crop & Rotate
   // -------------------------------------------------------------------------
   function renderFiles() {
     const list = $('fileList');
     list.innerHTML = '';
     const pages = (state.job && state.job.pages) || [];
-    updateStep2ButtonState();
+    $('btnToStep2').disabled = pages.length === 0;
 
     for (const p of pages) {
       const card = document.createElement('div');
@@ -455,7 +353,7 @@
         const img = document.createElement('img');
         img.src = window.apiUrl(p.previewUrl) + '&v=' + Date.now();
         img.alt = p.name;
-        img.addEventListener('click', () => openCropper(p));
+        img.addEventListener('click', () => openA4Cropper(p));
         img.style.cursor = 'pointer';
         thumbWrap.appendChild(img);
       }
@@ -477,11 +375,10 @@
       body.appendChild(name);
       body.appendChild(meta);
 
-      // PDF page count adjuster
       if (p.type === 'pdf') {
         const pcWrap = document.createElement('div');
         pcWrap.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:0.78rem;font-weight:700;';
-        pcWrap.innerHTML = `<span>Pages:</span>`;
+        pcWrap.innerHTML = '<span>Pages:</span>';
         const inp = document.createElement('input');
         inp.type = 'number';
         inp.min = '1';
@@ -518,7 +415,7 @@
         editBtn.type = 'button';
         editBtn.className = 'btn btn-outline btn-sm';
         editBtn.textContent = 'Crop / Rotate';
-        editBtn.addEventListener('click', () => openCropper(p));
+        editBtn.addEventListener('click', () => openA4Cropper(p));
         actions.appendChild(editBtn);
       }
 
@@ -556,7 +453,6 @@
         let payloadBlob = file;
         let uploadName = file.name;
 
-        // Convert WebP images cleanly to JPEG immediately so Windows GDI+ prints directly
         if (mime === 'image/webp' || file.name.toLowerCase().endsWith('.webp')) {
           payloadBlob = await convertImageFileToJpeg(file);
           mime = 'image/jpeg';
@@ -583,37 +479,13 @@
       updatePricingUI();
       showToast(`${files.length} file${files.length === 1 ? '' : 's'} uploaded!`);
 
-      // Auto-open crop & rotate editor when customer uploads a single photo
       if (files.length === 1 && lastUploadedImage) {
-        openCropper(lastUploadedImage);
+        openA4Cropper(lastUploadedImage);
       }
     } catch (err) {
       $('uploadProgress').classList.add('hidden');
       showError(err.message);
     }
-  }
-
-  function convertImageFileToJpeg(file) {
-    return new Promise((resolve, reject) => {
-      const url = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = () => {
-        const c = document.createElement('canvas');
-        c.width = img.naturalWidth;
-        c.height = img.naturalHeight;
-        const ctx = c.getContext('2d');
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, c.width, c.height);
-        ctx.drawImage(img, 0, 0);
-        URL.revokeObjectURL(url);
-        c.toBlob(b => (b ? resolve(b) : reject(new Error('Image conversion failed'))), 'image/jpeg', 0.92);
-      };
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        reject(new Error('Could not read image file'));
-      };
-      img.src = url;
-    });
   }
 
   async function removeFile(fileId) {
@@ -630,82 +502,362 @@
   }
 
   // -------------------------------------------------------------------------
-  // Crop & Rotate Modal (A4 Document, ID Card Front/Back, Locked Passport)
+  // OPTION 2: ID Card Front & Back + Freehand / 4-Corner Crop
   // -------------------------------------------------------------------------
-  function configureCropModalUI(target) {
-    const chipsWrap = $('aspectChips');
-    const lockBadge = $('cropLockBadge');
-    const titleEl = $('cropModalTitle');
-    if (target === 'passport') {
-      // Strictly locked 1.2 × 1.5 in — NO freehand chips allowed!
-      titleEl.textContent = 'Crop Passport Photo (1.2 × 1.5 in)';
-      chipsWrap.classList.add('hidden');
-      lockBadge.classList.remove('hidden');
-    } else if (target === 'id_front' || target === 'id_back') {
-      titleEl.textContent = target === 'id_front' ? 'Crop ID Card — Front Side' : 'Crop ID Card — Back Side';
-      chipsWrap.classList.remove('hidden');
-      lockBadge.classList.add('hidden');
-      document.querySelectorAll('#aspectChips .chip').forEach(c => {
-        c.classList.toggle('active', c.dataset.aspect === '1.586');
-      });
-    } else {
-      titleEl.textContent = 'Crop & Rotate Document';
-      chipsWrap.classList.remove('hidden');
-      lockBadge.classList.add('hidden');
-      document.querySelectorAll('#aspectChips .chip').forEach(c => {
-        c.classList.toggle('active', !c.dataset.aspect);
-      });
+  async function handleIdSideFile(side, file) {
+    if (!file) return;
+    showError('');
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      if (side === 'front') state.idCard.frontRawUrl = dataUrl;
+      else state.idCard.backRawUrl = dataUrl;
+      openIdCropper(side);
+    } catch (err) {
+      showError(err.message);
     }
   }
 
-  async function openCropper(page) {
-    state.editingTarget = 'a4_page';
-    state.editingPageId = page.id;
-    $('cropModal').classList.remove('hidden');
+  function updateIdSlotUI(side) {
+    const isFront = side === 'front';
+    const canvas = isFront ? state.idCard.frontCanvas : state.idCard.backCanvas;
+    const slot = $(isFront ? 'idSlotFront' : 'idSlotBack');
+    const img = $(isFront ? 'idFrontImg' : 'idBackImg');
+    const empty = $(isFront ? 'idFrontEmpty' : 'idBackEmpty');
+    const editRow = $(isFront ? 'idFrontEditRow' : 'idBackEditRow');
+
+    if (canvas) {
+      img.src = canvas.toDataURL('image/jpeg', 0.85);
+      img.classList.remove('hidden');
+      empty.classList.add('hidden');
+      editRow.classList.remove('hidden');
+      slot.classList.add('has-file');
+    } else {
+      img.src = '';
+      img.classList.add('hidden');
+      empty.classList.remove('hidden');
+      editRow.classList.add('hidden');
+      slot.classList.remove('has-file');
+    }
+
+    $('btnIdContinue').disabled = !(state.idCard.frontCanvas || state.idCard.backCanvas);
+    renderIdSheetPreview();
+  }
+
+  function renderIdSheetPreview() {
+    const previewCanvas = $('idSheetPreviewCanvas');
+    if (!previewCanvas || !window.PassportStudio) return;
+    const composed = window.PassportStudio.composeIdCardA4Sheet(
+      state.idCard.frontCanvas,
+      state.idCard.backCanvas,
+      true
+    );
+    previewCanvas.width = composed.width;
+    previewCanvas.height = composed.height;
+    previewCanvas.getContext('2d').drawImage(composed, 0, 0);
+  }
+
+  async function continueFromIdCard() {
+    if (!state.idCard.frontCanvas && !state.idCard.backCanvas) {
+      return showError('Please upload Front or Back side of your ID Card.');
+    }
+    const btn = $('btnIdContinue');
+    const prog = $('idUploadProgress');
+    btn.disabled = true;
+    prog.classList.remove('hidden');
+    showError('');
+    try {
+      const sheetCanvas = window.PassportStudio.composeIdCardA4Sheet(
+        state.idCard.frontCanvas,
+        state.idCard.backCanvas,
+        false
+      );
+      const blob = await window.PassportStudio.canvasToJpegBlob(sheetCanvas, 0.92);
+      await replaceJobPagesWithBlob(blob, 'ID_Card_A4.jpg');
+      prog.classList.add('hidden');
+      configureStep2ForService();
+      goToStep(2);
+    } catch (err) {
+      prog.classList.add('hidden');
+      showError(err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // OPTION 3: Passport Size Photo Studio (1.2 x 1.5 Fixed + 4 Optional Tools)
+  // -------------------------------------------------------------------------
+  async function handlePassportFile(file) {
+    if (!file) return;
+    showError('');
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      state.passport.rawUrl = dataUrl;
+      openPassportCropper();
+    } catch (err) {
+      showError(err.message);
+    }
+  }
+
+  function resetPassportEnhancements() {
+    state.passport.bgRemoved = false;
+    state.passport.alphaMask = null;
+    state.passport.maskW = 0;
+    state.passport.maskH = 0;
+    state.passport.bgEngine = '';
+    state.passport.bgColor = '#FFFFFF';
+    state.passport.edgeSmooth = 22;
+    state.passport.brightness = 0;
+    state.passport.contrast = 0;
+    state.passport.warmth = 0;
+    state.passport.saturation = 0;
+    state.passport.autoEnhanced = false;
+    syncPassportControlInputs();
+  }
+
+  function syncPassportControlInputs() {
+    $('slEdgeSmooth').value = state.passport.edgeSmooth;
+    $('valEdgeSmooth').textContent = state.passport.edgeSmooth;
+    $('slBrightness').value = state.passport.brightness;
+    $('valBrightness').textContent = state.passport.brightness;
+    $('slContrast').value = state.passport.contrast;
+    $('valContrast').textContent = state.passport.contrast;
+    $('slWarmth').value = state.passport.warmth;
+    $('valWarmth').textContent = state.passport.warmth;
+    $('slSaturation').value = state.passport.saturation;
+    $('valSaturation').textContent = state.passport.saturation;
+
+    $('edgeSmoothRow').classList.toggle('hidden', !state.passport.bgRemoved);
+    $('btnUndoBg').style.display = state.passport.bgRemoved ? 'inline-flex' : 'none';
+    $('btnRemoveBg').textContent = state.passport.bgRemoved ? 'Re-Remove BG' : 'Remove Background';
+    $('btnAutoAdjust').classList.toggle('btn-primary', state.passport.autoEnhanced);
+    $('btnAutoAdjust').classList.toggle('btn-outline', !state.passport.autoEnhanced);
+    $('btnAutoAdjust').textContent = state.passport.autoEnhanced ? 'Auto Adjust: ON' : 'Auto Adjust';
+
+    document.querySelectorAll('#bgSwatches .bg-swatch').forEach(sw => {
+      sw.classList.toggle('active', sw.dataset.color.toUpperCase() === state.passport.bgColor.toUpperCase());
+    });
+    $('bgCustomColor').value = state.passport.bgColor;
+  }
+
+  function renderPassportAll() {
+    if (!state.passport.croppedCanvas || !window.PassportStudio) return;
+    const p = state.passport;
+    const processed = window.PassportStudio.renderProcessedPhoto({
+      sourceCanvas: p.croppedCanvas,
+      bgRemoved: p.bgRemoved,
+      alphaMask: p.alphaMask,
+      maskW: p.maskW,
+      maskH: p.maskH,
+      bgColor: p.bgColor,
+      edgeSmooth: p.edgeSmooth,
+      brightness: p.brightness,
+      contrast: p.contrast,
+      warmth: p.warmth,
+      saturation: p.saturation
+    });
+    p.processedCanvas = processed;
+
+    // Single preview
+    const singleEl = $('passportPhotoPreview');
+    singleEl.width = processed.width;
+    singleEl.height = processed.height;
+    singleEl.getContext('2d').drawImage(processed, 0, 0);
+
+    // Live Portrait A4 Sheet preview
+    const sheet = window.PassportStudio.composePassportA4Sheet(processed, p.sets, true);
+    const sheetEl = $('passportSheetPreviewCanvas');
+    sheetEl.width = sheet.width;
+    sheetEl.height = sheet.height;
+    sheetEl.getContext('2d').drawImage(sheet, 0, 0);
+
+    updatePassportQtyUI();
+  }
+
+  function updatePassportQtyUI() {
+    const sets = state.passport.sets;
+    const totalPhotos = sets * 6;
+    const price = sets * getPassportSetRate();
+    if ($('passCountLabel')) $('passCountLabel').textContent = `${totalPhotos} Photos`;
+    if ($('passRowsLabel')) $('passRowsLabel').textContent = `${sets} Row${sets === 1 ? '' : 's'} on Portrait A4`;
+    if ($('passTotalPrice')) $('passTotalPrice').textContent = fmtMoney(price);
+    if ($('btnPassMinus')) $('btnPassMinus').disabled = sets <= 1;
+    if ($('btnPassPlus')) $('btnPassPlus').disabled = sets >= 6;
+  }
+
+  async function runBackgroundRemoval() {
+    if (!state.passport.croppedCanvas) return;
+    const btn = $('btnRemoveBg');
+    const note = $('bgStatusNote');
+    btn.disabled = true;
+    btn.textContent = 'Removing...';
+    note.className = 'notice notice-info';
+    note.textContent = 'Loading AI background remover...';
+    note.classList.remove('hidden');
+
+    try {
+      const res = await window.PassportStudio.removeBackground(
+        state.passport.croppedCanvas,
+        msg => { note.textContent = msg; }
+      );
+      state.passport.alphaMask = res.mask;
+      state.passport.maskW = res.width;
+      state.passport.maskH = res.height;
+      state.passport.bgRemoved = true;
+      state.passport.bgEngine = res.engine;
+
+      if (res.engine === 'mediapipe') {
+        note.className = 'notice notice-success';
+        note.textContent = 'Background removed accurately! Pick a background color below.';
+      } else {
+        note.className = 'notice notice-warning';
+        note.textContent = 'Offline mode: used edge remover. Works best on plain walls.';
+      }
+      syncPassportControlInputs();
+      renderPassportAll();
+    } catch (err) {
+      note.className = 'notice notice-danger';
+      note.textContent = 'Could not remove background: ' + err.message;
+    } finally {
+      btn.disabled = false;
+      syncPassportControlInputs();
+    }
+  }
+
+  function toggleAutoAdjust() {
+    if (!state.passport.croppedCanvas) return;
+    if (state.passport.autoEnhanced) {
+      state.passport.autoEnhanced = false;
+      state.passport.brightness = 0;
+      state.passport.contrast = 0;
+      state.passport.warmth = 0;
+      state.passport.saturation = 0;
+      showToast('Auto Adjust turned off');
+    } else {
+      const rec = window.PassportStudio.computeAutoAdjust(state.passport.croppedCanvas);
+      state.passport.brightness = rec.brightness;
+      state.passport.contrast = rec.contrast;
+      state.passport.warmth = rec.warmth;
+      state.passport.saturation = rec.saturation;
+      state.passport.autoEnhanced = true;
+      showToast('Studio Auto Adjust applied!');
+    }
+    syncPassportControlInputs();
+    renderPassportAll();
+  }
+
+  async function continueFromPassport() {
+    if (!state.passport.processedCanvas) {
+      return showError('Please upload and crop your passport photo first.');
+    }
+    const btn = $('btnPassportContinue');
+    const prog = $('passUploadProgress');
+    btn.disabled = true;
+    prog.classList.remove('hidden');
+    showError('');
+    try {
+      const sheetCanvas = window.PassportStudio.composePassportA4Sheet(
+        state.passport.processedCanvas,
+        state.passport.sets,
+        false
+      );
+      const blob = await window.PassportStudio.canvasToJpegBlob(sheetCanvas, 0.94);
+      const fname = `Passport_${state.passport.sets * 6}_Photos_A4.jpg`;
+      await replaceJobPagesWithBlob(blob, fname);
+      prog.classList.add('hidden');
+      configureStep2ForService();
+      goToStep(2);
+    } catch (err) {
+      prog.classList.add('hidden');
+      showError(err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Shared Smart Crop & Rotate Modal
+  // -------------------------------------------------------------------------
+  function ensureCropper() {
     if (!state.cropper) {
       state.cropper = new window.DocCropper($('cropCanvas'));
     }
-    configureCropModalUI('a4_page');
+    return state.cropper;
+  }
+
+  function setupCropModalUI(context) {
+    state.cropContext = context;
+    const isA4 = context === 'a4';
+    const isId = context === 'id_front' || context === 'id_back';
+    const isPass = context === 'passport';
+
+    $('aspectChips').classList.toggle('hidden', !isA4);
+    $('idCropModeChips').classList.toggle('hidden', !isId);
+    $('passportRatioBadge').classList.toggle('hidden', !isPass);
+
+    if (isA4) {
+      $('cropModalTitle').textContent = 'Crop & Rotate A4 Document';
+      $('cropModalSub').textContent = 'Drag corners to crop extra borders, or rotate to fix orientation.';
+      $('btnApplyCrop').textContent = 'Apply Crop & Save';
+    } else if (isId) {
+      const sideLabel = context === 'id_front' ? 'Front Side' : 'Back Side';
+      $('cropModalTitle').textContent = `Crop ID Card — ${sideLabel}`;
+      $('cropModalSub').textContent = 'Freehand crop! Use "4-Corner Straighten" if the card photo is tilted.';
+      $('btnApplyCrop').textContent = `Save ${sideLabel}`;
+    } else if (isPass) {
+      $('cropModalTitle').textContent = 'Crop Passport Photo (1.2 × 1.5)';
+      $('cropModalSub').textContent = 'Fixed 1.2 : 1.5 ratio — align face inside the oval guide.';
+      $('btnApplyCrop').textContent = 'Use This Photo (Arrange 6 on A4)';
+    }
+  }
+
+  async function openA4Cropper(page) {
+    state.editingPageId = page.id;
+    setupCropModalUI('a4');
+    $('cropModal').classList.remove('hidden');
+    const c = ensureCropper();
+    c.showFaceGuide = false;
+    c.cropMode = 'rect';
+    c.aspectRatio = null;
+    document.querySelectorAll('#aspectChips .chip').forEach(ch => ch.classList.toggle('active', !ch.dataset.aspect));
     try {
-      await state.cropper.loadImage(window.apiUrl(page.previewUrl) + '&v=' + Date.now(), {
-        aspectRatio: null,
-        lockAspect: false,
-        guideType: null
-      });
+      await c.loadImage(window.apiUrl(page.previewUrl) + '&v=' + Date.now());
     } catch (err) {
       closeCropper();
       showError(err.message);
     }
   }
 
-  async function openSlotCropper(target) {
-    const srcUrl = target === 'id_front'
-      ? state.idCard.frontRawUrl
-      : (target === 'id_back' ? state.idCard.backRawUrl : state.passport.rawUrl);
-    if (!srcUrl) return;
-
-    state.editingTarget = target;
-    state.editingPageId = null;
+  async function openIdCropper(side) {
+    const rawUrl = side === 'front' ? state.idCard.frontRawUrl : state.idCard.backRawUrl;
+    if (!rawUrl) return;
+    setupCropModalUI(side === 'front' ? 'id_front' : 'id_back');
     $('cropModal').classList.remove('hidden');
-    if (!state.cropper) {
-      state.cropper = new window.DocCropper($('cropCanvas'));
-    }
-    configureCropModalUI(target);
-
+    const c = ensureCropper();
+    c.showFaceGuide = false;
+    c.cropMode = 'rect';
+    c.aspectRatio = null;
+    document.querySelectorAll('#idCropModeChips .chip').forEach(ch => {
+      ch.classList.toggle('active', ch.dataset.cropMode === 'rect');
+    });
     try {
-      if (target === 'passport') {
-        await state.cropper.loadImage(srcUrl, {
-          aspectRatio: window.SheetComposer.PASSPORT_ASPECT, // Exactly 1.2 / 1.5 = 0.8
-          lockAspect: true,
-          guideType: 'passport'
-        });
-      } else {
-        await state.cropper.loadImage(srcUrl, {
-          aspectRatio: window.SheetComposer.ID_ASPECT, // ~1.586 CR80 standard
-          lockAspect: false,
-          guideType: 'id'
-        });
-      }
+      await c.loadImage(rawUrl);
+    } catch (err) {
+      closeCropper();
+      showError(err.message);
+    }
+  }
+
+  async function openPassportCropper() {
+    if (!state.passport.rawUrl) return;
+    setupCropModalUI('passport');
+    $('cropModal').classList.remove('hidden');
+    const c = ensureCropper();
+    c.showFaceGuide = true;
+    c.cropMode = 'rect';
+    c.aspectRatio = 1.2 / 1.5; // EXACT 1.2 : 1.5 = 0.8 locked ratio!
+    try {
+      await c.loadImage(state.passport.rawUrl);
     } catch (err) {
       closeCropper();
       showError(err.message);
@@ -715,51 +867,19 @@
   function closeCropper() {
     $('cropModal').classList.add('hidden');
     state.editingPageId = null;
-    state.editingTarget = 'a4_page';
   }
 
   async function applyCropAndSave() {
-    if (!state.cropper) return;
+    const c = state.cropper;
+    if (!c) return;
     const btn = $('btnApplyCrop');
+    const orig = btn.textContent;
     btn.disabled = true;
-    btn.textContent = 'Saving...';
+    btn.textContent = 'Processing...';
     try {
-      if (state.editingTarget === 'passport') {
-        // Export exact 1.2 : 1.5 ratio at crisp 720 × 900 px (600 DPI equivalent)
-        const blob = await state.cropper.exportBlob(900, 0.94, { width: 720, height: 900 });
-        const url = URL.createObjectURL(blob);
-        const img = await window.SheetComposer.loadImg(url);
-        if (state.passport.url && state.passport.url !== state.passport.rawUrl) {
-          URL.revokeObjectURL(state.passport.url);
-        }
-        state.passport.url = url;
-        state.passport.img = img;
-        closeCropper();
-        updatePassportUI();
-        showToast('Passport crop saved (1.2 × 1.5 in locked)!');
-      } else if (state.editingTarget === 'id_front' || state.editingTarget === 'id_back') {
-        const isFront = state.editingTarget === 'id_front';
-        const blob = await state.cropper.exportBlob(1600, 0.93);
-        const url = URL.createObjectURL(blob);
-        const img = await window.SheetComposer.loadImg(url);
-        const oldUrl = isFront ? state.idCard.frontUrl : state.idCard.backUrl;
-        const rawUrl = isFront ? state.idCard.frontRawUrl : state.idCard.backRawUrl;
-        if (oldUrl && oldUrl !== rawUrl) URL.revokeObjectURL(oldUrl);
-        if (isFront) {
-          state.idCard.frontUrl = url;
-          state.idCard.frontImg = img;
-          closeCropper();
-          updateIdSlotUI('front');
-        } else {
-          state.idCard.backUrl = url;
-          state.idCard.backImg = img;
-          closeCropper();
-          updateIdSlotUI('back');
-        }
-        showToast(`ID Card ${isFront ? 'Front' : 'Back'} saved!`);
-      } else {
+      if (state.cropContext === 'a4') {
         if (!state.editingPageId || !state.job) return;
-        const blob = await state.cropper.exportBlob(2400, 0.92);
+        const blob = await c.exportBlob(2400, 0.92);
         const res = await api(`/api/jobs/${state.job.id}/files/${state.editingPageId}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'image/jpeg' },
@@ -769,12 +889,47 @@
         closeCropper();
         renderFiles();
         showToast('Crop & rotation saved!');
+      } else if (state.cropContext === 'id_front' || state.cropContext === 'id_back') {
+        const cropped = c.exportCanvas(1600);
+        if (state.cropContext === 'id_front') {
+          state.idCard.frontCanvas = cropped;
+          updateIdSlotUI('front');
+        } else {
+          state.idCard.backCanvas = cropped;
+          updateIdSlotUI('back');
+        }
+        closeCropper();
+        showToast('ID Card side cropped!');
+      } else if (state.cropContext === 'passport') {
+        // Export crisp 600x750+ (exact 1.2:1.5) passport portrait canvas
+        const cropped = c.exportCanvas(900);
+        // Normalize exact 1.2 : 1.5 dimensions so there's zero rounding drift
+        const targetW = 720;
+        const targetH = 900;
+        const norm = document.createElement('canvas');
+        norm.width = targetW;
+        norm.height = targetH;
+        const nctx = norm.getContext('2d');
+        nctx.fillStyle = '#ffffff';
+        nctx.fillRect(0, 0, targetW, targetH);
+        nctx.imageSmoothingEnabled = true;
+        nctx.imageSmoothingQuality = 'high';
+        nctx.drawImage(cropped, 0, 0, targetW, targetH);
+
+        state.passport.croppedCanvas = norm;
+        resetPassportEnhancements();
+        $('passportDropzone').classList.add('hidden');
+        $('passportStudioArea').classList.remove('hidden');
+        $('bgStatusNote').classList.add('hidden');
+        closeCropper();
+        renderPassportAll();
+        showToast('6 Passport photos arranged on Portrait A4!');
       }
     } catch (err) {
       showError(err.message);
     } finally {
       btn.disabled = false;
-      btn.textContent = 'Apply Crop & Save';
+      btn.textContent = orig;
     }
   }
 
@@ -792,22 +947,21 @@
     btn.disabled = true;
     btn.textContent = 'Preparing...';
     try {
-      const layoutMeta = state.serviceType === 'id_card'
-        ? { layout: state.idCard.layout, hasFront: Boolean(state.idCard.frontImg), hasBack: Boolean(state.idCard.backImg) }
-        : (state.serviceType === 'passport'
-          ? { sizeIn: '1.2x1.5', count: state.passport.count }
-          : null);
+      const payload = {
+        jobType: state.serviceType || 'a4',
+        printer: $('printerSelect').value,
+        colorMode: state.serviceType === 'passport' ? 'color' : state.selectedMode,
+        copies,
+        customerNote: $('customerNote').value.trim()
+      };
+      if (state.serviceType === 'passport') {
+        payload.passportSets = state.passport.sets;
+      }
+
       const res = await api(`/api/jobs/${state.job.id}/settings`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          printer: $('printerSelect').value,
-          colorMode: state.selectedMode,
-          copies,
-          customerNote: $('customerNote').value.trim(),
-          serviceType: state.serviceType,
-          layoutMeta
-        })
+        body: JSON.stringify(payload)
       });
       state.job = res.job;
       renderPaymentStep();
@@ -825,15 +979,25 @@
     const cfg = state.config;
     $('payJobNumber').textContent = j.jobNumber;
     $('payPrinter').textContent = j.printer;
-    const modeLabel = j.colorMode === 'color' ? 'Color' : 'Black & White';
-    $('payDetails').textContent = `${modeLabel} • ${j.pageCount} pg × ${j.copies} cop${j.copies === 1 ? 'y' : 'ies'}`;
+    if (j.jobType === 'passport') {
+      $('payDetails').textContent = `Passport Photo (${j.photoCount || 6} photos) • Photo Paper • ${j.copies} sheet${j.copies === 1 ? '' : 's'}`;
+    } else if (j.jobType === 'id_card') {
+      const modeLabel = j.colorMode === 'color' ? 'Color' : 'B&W';
+      $('payDetails').textContent = `ID Card • ${modeLabel} • ${j.copies} cop${j.copies === 1 ? 'y' : 'ies'}`;
+    } else {
+      const modeLabel = j.colorMode === 'color' ? 'Color' : 'Black & White';
+      $('payDetails').textContent = `${modeLabel} • ${j.pageCount} pg × ${j.copies} cop${j.copies === 1 ? 'y' : 'ies'}`;
+    }
     $('payTotal').textContent = fmtMoney(j.totalAmount);
     $('testPayAmount').textContent = fmtMoney(j.totalAmount);
     if ($('cashPayAmount')) $('cashPayAmount').textContent = fmtMoney(j.totalAmount);
     if ($('manualPayAmount')) $('manualPayAmount').textContent = fmtMoney(j.totalAmount);
 
     const notice = $('controlModeNotice');
-    if (j.requiresApproval) {
+    if (j.jobType === 'passport') {
+      notice.className = 'notice notice-info';
+      notice.innerHTML = '📷 <strong>Passport Size Photo:</strong> Admin will be alerted to place <strong>Glossy Photo Paper</strong> in the printer before printing.';
+    } else if (j.requiresApproval) {
       notice.className = 'notice notice-warning';
       notice.textContent = 'Admin Approval Control is ON: After payment, the shop counter will quickly approve and release your print.';
     } else {
@@ -841,7 +1005,6 @@
       notice.textContent = 'Auto-Print is ON: Your document will print automatically right after payment confirmation!';
     }
 
-    // PhonePe Business PG v2 (Instant Auto-Verify)
     const ppEnabled = Boolean(cfg.phonepeEnabled);
     const ppSection = $('phonepeSection');
     if (ppSection) {
@@ -854,23 +1017,13 @@
       }
     }
 
-    // UPI QR (prepared hidden behind button "A. Scan QR")
     if ($('upiSection')) $('upiSection').classList.add('hidden');
     if (!ppEnabled && cfg.upiId && cfg.upiId.trim()) {
       $('upiMissingNotice').classList.add('hidden');
       const pa = encodeURIComponent(cfg.upiId.trim());
       const pn = encodeURIComponent((cfg.upiPayeeName || cfg.shopName || 'Print Shop').slice(0, 40));
-      const am = Number(j.totalAmount).toFixed(2);
-      // Build UPI app links WITHOUT pre-filled &am= so customer types amount manually in the chosen app
-      const upiQuery = `pa=${pa}&pn=${pn}&cu=INR`;
-      const upiUrl = `upi://pay?${upiQuery}`;
+      const upiUrl = `upi://pay?pa=${pa}&pn=${pn}&cu=INR`;
       state.currentUpiUrl = upiUrl;
-
-      if ($('upiDeepLink')) $('upiDeepLink').href = upiUrl;
-      if ($('linkPhonePe')) $('linkPhonePe').href = `phonepe://pay?${upiQuery}`;
-      if ($('linkGPay')) $('linkGPay').href = `tez://upi/pay?${upiQuery}`;
-      if ($('linkPaytm')) $('linkPaytm').href = `paytmmp://pay?${upiQuery}`;
-      if ($('linkBhim')) $('linkBhim').href = `bhim://pay?${upiQuery}`;
       $('upiIdPill').textContent = `UPI ID: ${cfg.upiId.trim()}`;
       $('utrLabel').textContent = cfg.requireUtrForUpi
         ? 'UTR / Transaction Reference (Required for Online)'
@@ -882,7 +1035,6 @@
       $('upiMissingNotice').classList.remove('hidden');
     }
 
-    // Test Mode
     $('testModeBox').classList.toggle('hidden', !cfg.testMode);
   }
 
@@ -899,9 +1051,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ returnBaseUrl: window.location.origin })
       });
-      if (!res.redirectUrl) {
-        throw new Error('PhonePe did not return a payment page URL.');
-      }
+      if (!res.redirectUrl) throw new Error('PhonePe did not return a payment page URL.');
       window.location.href = res.redirectUrl;
     } catch (err) {
       showError(err.message);
@@ -927,13 +1077,9 @@
       state.job = data.job;
       renderStatus(state.job);
       subscribeJobStatus(state.job.id);
-
-      // Clean query string so refreshing won't re-trigger verify unnecessarily
       if (window.history && window.history.replaceState) {
         window.history.replaceState({}, document.title, window.location.pathname);
       }
-
-      // If still PENDING (bank processing), retry verification a few times in background
       if (data.state === 'PENDING' && state.job.paymentStatus !== 'paid') {
         let tries = 0;
         const retry = setInterval(async () => {
@@ -958,36 +1104,26 @@
   }
 
   function downloadUpiQrImage() {
-    if (!state.currentUpiUrl || !state.job || !state.config) {
-      return showToast('QR code is not ready yet.');
-    }
+    if (!state.currentUpiUrl || !state.job || !state.config) return showToast('QR code is not ready yet.');
     const qrCanvas = document.createElement('canvas');
     window.OfflineQR.renderToCanvas(qrCanvas, state.currentUpiUrl, 420, 4);
-
-    const pad = 28;
-    const headerH = 56;
-    const footerH = 68;
+    const pad = 28, headerH = 56, footerH = 68;
     const out = document.createElement('canvas');
     out.width = qrCanvas.width + pad * 2;
     out.height = qrCanvas.height + headerH + footerH;
     const ctx = out.getContext('2d');
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, out.width, out.height);
-
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 20px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(state.config.shopName || 'Auto Print', out.width / 2, 34);
-
     ctx.drawImage(qrCanvas, pad, headerH);
-
-    ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 22px sans-serif';
     ctx.fillText(`Pay ${fmtMoney(state.job.totalAmount)}  •  ${state.job.jobNumber}`, out.width / 2, headerH + qrCanvas.height + 28);
     ctx.fillStyle = '#475569';
     ctx.font = '15px sans-serif';
     ctx.fillText(`UPI: ${state.config.upiId || ''}`, out.width / 2, headerH + qrCanvas.height + 54);
-
     const link = document.createElement('a');
     link.download = `QR-${state.job.jobNumber}.png`;
     link.href = out.toDataURL('image/png');
@@ -1001,101 +1137,10 @@
     const upi = (state.config && state.config.upiId || '').trim();
     if (!upi) return;
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(upi).then(() => showToast('UPI ID copied: ' + upi)).catch(() => {
-        showToast('UPI ID: ' + upi);
-      });
+      navigator.clipboard.writeText(upi).then(() => showToast('UPI ID copied: ' + upi)).catch(() => showToast('UPI ID: ' + upi));
     } else {
       showToast('UPI ID: ' + upi);
     }
-  }
-
-  // -------------------------------------------------------------------------
-  // Live Camera QR Scanner (reads shop counter UPI QR using BarcodeDetector)
-  // -------------------------------------------------------------------------
-  let scannerStream = null;
-  let scannerRaf = null;
-
-  async function openQrScanner() {
-    $('scannerModal').classList.remove('hidden');
-    $('scannerResult').classList.add('hidden');
-    $('btnScannerConfirmPaid').classList.add('hidden');
-    $('scannerStatus').className = 'notice notice-info';
-    $('scannerStatus').textContent = 'Starting camera... Point at the shop counter QR code.';
-
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      $('scannerStatus').className = 'notice notice-warning';
-      $('scannerStatus').textContent = 'Camera access is not available in this browser. Please use "Save QR Image" and scan from PhonePe/GPay gallery.';
-      return;
-    }
-
-    try {
-      scannerStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' } },
-        audio: false
-      });
-      const video = $('scannerVideo');
-      video.srcObject = scannerStream;
-      await video.play();
-
-      if (!('BarcodeDetector' in window)) {
-        $('scannerStatus').className = 'notice notice-warning';
-        $('scannerStatus').textContent = 'Auto QR reading is not supported in this browser. Please scan the shop QR directly in PhonePe/GPay, then tap "I Have Paid".';
-        $('btnScannerConfirmPaid').classList.remove('hidden');
-        return;
-      }
-
-      const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
-      $('scannerStatus').textContent = 'Camera active! Hold steady over the shop QR code.';
-
-      const scanLoop = async () => {
-        if (!scannerStream) return;
-        try {
-          const codes = await detector.detect(video);
-          if (codes && codes.length > 0) {
-            const raw = String(codes[0].rawValue || '').trim();
-            stopQrScannerStream();
-            let display = `QR Scanned: ${raw.slice(0, 80)}`;
-            if (/^upi:\/\/pay/i.test(raw)) {
-              try {
-                const u = new URL(raw);
-                const pa = u.searchParams.get('pa') || '';
-                const pn = u.searchParams.get('pn') || 'Merchant';
-                display = `Verified Merchant QR: ${pn} (${pa}). Now pay ${fmtMoney(state.job.totalAmount)} in PhonePe/GPay/Paytm, then tap "I Have Paid — Submit" below.`;
-              } catch (_) {}
-            }
-            $('scannerStatus').className = 'notice notice-success';
-            $('scannerStatus').textContent = 'QR code scanned successfully!';
-            $('scannerResult').textContent = display;
-            $('scannerResult').classList.remove('hidden');
-            $('btnScannerConfirmPaid').classList.remove('hidden');
-            return;
-          }
-        } catch (_) {}
-        scannerRaf = requestAnimationFrame(scanLoop);
-      };
-      scannerRaf = requestAnimationFrame(scanLoop);
-    } catch (err) {
-      $('scannerStatus').className = 'notice notice-danger';
-      $('scannerStatus').textContent = 'Could not open camera: ' + err.message;
-    }
-  }
-
-  function stopQrScannerStream() {
-    if (scannerRaf) {
-      cancelAnimationFrame(scannerRaf);
-      scannerRaf = null;
-    }
-    if (scannerStream) {
-      scannerStream.getTracks().forEach(t => t.stop());
-      scannerStream = null;
-    }
-    const video = $('scannerVideo');
-    if (video) video.srcObject = null;
-  }
-
-  function closeQrScanner() {
-    stopQrScannerStream();
-    $('scannerModal').classList.add('hidden');
   }
 
   async function submitPayment(method) {
@@ -1126,25 +1171,26 @@
   }
 
   // -------------------------------------------------------------------------
-  // Step 4: Live Job Status (SSE + polling backup)
+  // Step 4: Live Job Status
   // -------------------------------------------------------------------------
   function renderStatus(j) {
     $('statusJobBadge').textContent = j.jobNumber;
     $('stPrinter').textContent = j.printer;
-    $('stMode').textContent = j.colorMode === 'color' ? 'Color Print' : 'Black & White';
-    $('stPagesCopies').textContent = `${j.pageCount} page(s) × ${j.copies} cop${j.copies === 1 ? 'y' : 'ies'}`;
+    $('stMode').textContent = j.jobType === 'passport'
+      ? 'Passport Photo (Color • Photo Paper)'
+      : (j.colorMode === 'color' ? 'Color Print' : 'Black & White');
+    $('stPagesCopies').textContent = j.jobType === 'passport'
+      ? `${j.photoCount || 6} photos × ${j.copies} sheet${j.copies === 1 ? '' : 's'}`
+      : `${j.pageCount} page(s) × ${j.copies} cop${j.copies === 1 ? 'y' : 'ies'}`;
     $('stAmount').textContent = fmtMoney(j.totalAmount);
     $('stPayStatus').textContent = (j.paymentStatus || 'unpaid').replace(/_/g, ' ').toUpperCase();
 
     if ($('cashCodeBox') && $('cashCodeText')) {
       const showCashCode = j.paymentMethod === 'cash' && j.cashCode && j.status === 'awaiting_approval';
       $('cashCodeBox').classList.toggle('hidden', !showCashCode);
-      if (showCashCode) {
-        $('cashCodeText').textContent = `CASH-${j.cashCode}`;
-      }
+      if (showCashCode) $('cashCodeText').textContent = `CASH-${j.cashCode}`;
     }
 
-    // Show clean Counter QR scan instructions ONLY after shopkeeper clicks Approve -> Ask Payment
     const showPayNow = j.status === 'approved_pay_now';
     if ($('approvedPayNowBox')) {
       $('approvedPayNowBox').classList.toggle('hidden', !showPayNow);
@@ -1230,14 +1276,8 @@
   }
 
   function cleanupSubscription() {
-    if (state.sse) {
-      state.sse.close();
-      state.sse = null;
-    }
-    if (state.pollTimer) {
-      clearInterval(state.pollTimer);
-      state.pollTimer = null;
-    }
+    if (state.sse) { state.sse.close(); state.sse = null; }
+    if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
   }
 
   function subscribeJobStatus(jobId) {
@@ -1252,7 +1292,6 @@
         } catch (_) {}
       });
     }
-    // Backup polling every 4s in case proxy buffers SSE
     state.pollTimer = setInterval(async () => {
       try {
         const res = await api(`/api/jobs/${jobId}`);
@@ -1267,16 +1306,29 @@
     state.job = null;
     state.accessToken = '';
     $('fileList').innerHTML = '';
-    removeSlotFile('id_front');
-    removeSlotFile('id_back');
-    removeSlotFile('passport');
-    state.serviceType = 'a4';
+    $('btnToStep2').disabled = true;
     $('customerNote').value = '';
     $('utrInput').value = '';
     $('copiesInput').value = state.config ? (state.config.defaultCopies || 1) : 1;
     state.selectedMode = state.config && state.config.defaultColorMode === 'color' ? 'color' : 'bw';
+
+    // Reset ID Card
+    state.idCard = { frontRawUrl: null, frontCanvas: null, backRawUrl: null, backCanvas: null };
+    updateIdSlotUI('front');
+    updateIdSlotUI('back');
+
+    // Reset Passport Photo
+    state.passport.rawUrl = null;
+    state.passport.croppedCanvas = null;
+    state.passport.processedCanvas = null;
+    state.passport.sets = 1;
+    resetPassportEnhancements();
+    $('passportDropzone').classList.remove('hidden');
+    $('passportStudioArea').classList.add('hidden');
+    $('bgStatusNote').classList.add('hidden');
+
+    selectService(null);
     updateModeCards();
-    selectServiceType('a4');
     updatePricingUI();
     goToStep(1);
     loadConfig().catch(() => {});
@@ -1286,94 +1338,145 @@
   // Event Binding
   // -------------------------------------------------------------------------
   function bindEvents() {
-    // 3 Service Mode selector cards
-    ['svcA4', 'svcIdCard', 'svcPassport'].forEach(id => {
-      const el = $(id);
-      if (el) el.addEventListener('click', () => selectServiceType(el.dataset.service));
-    });
+    // 3 Top-Level Service Buttons
+    $('btnChooseA4').addEventListener('click', () => selectService('a4'));
+    $('btnChooseIdCard').addEventListener('click', () => selectService('id_card'));
+    $('btnChoosePassport').addEventListener('click', () => selectService('passport'));
 
-    // ID Card Front & Back slots
-    $('btnIdFrontPick').addEventListener('click', () => $('idFrontInput').click());
-    $('btnIdFrontCam').addEventListener('click', () => $('idFrontCamInput').click());
-    $('btnIdBackPick').addEventListener('click', () => $('idBackInput').click());
-    $('btnIdBackCam').addEventListener('click', () => $('idBackCamInput').click());
-    $('idFrontInput').addEventListener('change', e => { handleSlotFilePicked('id_front', e.target.files[0]); e.target.value = ''; });
-    $('idFrontCamInput').addEventListener('change', e => { handleSlotFilePicked('id_front', e.target.files[0]); e.target.value = ''; });
-    $('idBackInput').addEventListener('change', e => { handleSlotFilePicked('id_back', e.target.files[0]); e.target.value = ''; });
-    $('idBackCamInput').addEventListener('change', e => { handleSlotFilePicked('id_back', e.target.files[0]); e.target.value = ''; });
-    $('btnIdFrontCrop').addEventListener('click', () => openSlotCropper('id_front'));
-    $('btnIdBackCrop').addEventListener('click', () => openSlotCropper('id_back'));
-    $('btnIdFrontRemove').addEventListener('click', () => removeSlotFile('id_front'));
-    $('btnIdBackRemove').addEventListener('click', () => removeSlotFile('id_back'));
+    $('btnBackToServicesFromA4').addEventListener('click', () => selectService(null));
+    $('btnBackToServicesFromId').addEventListener('click', () => selectService(null));
+    $('btnBackToServicesFromPass').addEventListener('click', () => selectService(null));
 
-    ['btnIdLayoutVertical', 'btnIdLayoutHorizontal'].forEach(id => {
-      const el = $(id);
-      el.addEventListener('click', () => {
-        state.idCard.layout = el.dataset.layout;
-        $('btnIdLayoutVertical').classList.toggle('active', state.idCard.layout === 'vertical');
-        $('btnIdLayoutHorizontal').classList.toggle('active', state.idCard.layout === 'horizontal');
-        renderIdCardPreview();
-      });
-    });
-    $('chkIdBorder').addEventListener('change', e => {
-      state.idCard.showBorder = e.target.checked;
-      renderIdCardPreview();
-    });
-
-    // Passport Photo slot (strictly locked 1.2 × 1.5 in)
-    $('btnPassportPick').addEventListener('click', () => $('passportInput').click());
-    $('btnPassportCam').addEventListener('click', () => $('passportCamInput').click());
-    $('passportInput').addEventListener('change', e => { handleSlotFilePicked('passport', e.target.files[0]); e.target.value = ''; });
-    $('passportCamInput').addEventListener('change', e => { handleSlotFilePicked('passport', e.target.files[0]); e.target.value = ''; });
-    $('btnPassportCrop').addEventListener('click', () => openSlotCropper('passport'));
-    $('btnPassportRemove').addEventListener('click', () => removeSlotFile('passport'));
-
-    document.querySelectorAll('#passportCountChips .count-chip').forEach(chip => {
-      chip.addEventListener('click', () => {
-        document.querySelectorAll('#passportCountChips .count-chip').forEach(c => c.classList.remove('active'));
-        chip.classList.add('active');
-        state.passport.count = parseInt(chip.dataset.count, 10) || 8;
-        renderPassportPreview();
-      });
-    });
-    $('chkPassportBorder').addEventListener('change', e => {
-      state.passport.showBorder = e.target.checked;
-      renderPassportPreview();
-    });
-
+    // --- Option 1: A4 Document ---
     $('btnPickFiles').addEventListener('click', () => $('fileInput').click());
     $('btnTakePhoto').addEventListener('click', () => $('cameraInput').click());
-
-    $('fileInput').addEventListener('change', e => {
-      handleFilesSelected(e.target.files);
-      e.target.value = '';
-    });
-    $('cameraInput').addEventListener('change', e => {
-      handleFilesSelected(e.target.files);
-      e.target.value = '';
-    });
+    $('fileInput').addEventListener('change', e => { handleFilesSelected(e.target.files); e.target.value = ''; });
+    $('cameraInput').addEventListener('change', e => { handleFilesSelected(e.target.files); e.target.value = ''; });
 
     const dz = $('dropzone');
     dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
     dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
-    dz.addEventListener('drop', e => {
-      e.preventDefault();
-      dz.classList.remove('dragover');
-      handleFilesSelected(e.dataTransfer.files);
-    });
+    dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('dragover'); handleFilesSelected(e.dataTransfer.files); });
 
     $('btnToStep2').addEventListener('click', () => {
-      if (state.serviceType === 'id_card' || state.serviceType === 'passport') {
-        uploadComposedSheetAndProceed();
-      } else {
-        updatePricingUI();
-        goToStep(2);
+      configureStep2ForService();
+      goToStep(2);
+    });
+
+    // --- Option 2: ID Card ---
+    $('btnIdFrontUpload').addEventListener('click', () => $('idFrontFileInput').click());
+    $('btnIdFrontCam').addEventListener('click', () => $('idFrontCamInput').click());
+    $('idFrontFileInput').addEventListener('change', e => { handleIdSideFile('front', e.target.files[0]); e.target.value = ''; });
+    $('idFrontCamInput').addEventListener('change', e => { handleIdSideFile('front', e.target.files[0]); e.target.value = ''; });
+    $('btnIdFrontCrop').addEventListener('click', () => openIdCropper('front'));
+    $('idFrontPreviewWrap').addEventListener('click', () => {
+      if (state.idCard.frontRawUrl) openIdCropper('front');
+      else $('idFrontFileInput').click();
+    });
+    $('btnIdFrontRemove').addEventListener('click', () => {
+      state.idCard.frontRawUrl = null;
+      state.idCard.frontCanvas = null;
+      updateIdSlotUI('front');
+    });
+
+    $('btnIdBackUpload').addEventListener('click', () => $('idBackFileInput').click());
+    $('btnIdBackCam').addEventListener('click', () => $('idBackCamInput').click());
+    $('idBackFileInput').addEventListener('change', e => { handleIdSideFile('back', e.target.files[0]); e.target.value = ''; });
+    $('idBackCamInput').addEventListener('change', e => { handleIdSideFile('back', e.target.files[0]); e.target.value = ''; });
+    $('btnIdBackCrop').addEventListener('click', () => openIdCropper('back'));
+    $('idBackPreviewWrap').addEventListener('click', () => {
+      if (state.idCard.backRawUrl) openIdCropper('back');
+      else $('idBackFileInput').click();
+    });
+    $('btnIdBackRemove').addEventListener('click', () => {
+      state.idCard.backRawUrl = null;
+      state.idCard.backCanvas = null;
+      updateIdSlotUI('back');
+    });
+
+    $('btnIdContinue').addEventListener('click', continueFromIdCard);
+
+    // --- Option 3: Passport Size Photo ---
+    $('btnPassportUpload').addEventListener('click', () => $('passportFileInput').click());
+    $('btnPassportCam').addEventListener('click', () => $('passportCamInput').click());
+    $('passportFileInput').addEventListener('change', e => { handlePassportFile(e.target.files[0]); e.target.value = ''; });
+    $('passportCamInput').addEventListener('change', e => { handlePassportFile(e.target.files[0]); e.target.value = ''; });
+    $('btnPassportRecrop').addEventListener('click', openPassportCropper);
+    $('btnPassportReplace').addEventListener('click', () => $('passportFileInput').click());
+
+    $('btnRemoveBg').addEventListener('click', runBackgroundRemoval);
+    $('btnUndoBg').addEventListener('click', () => {
+      state.passport.bgRemoved = false;
+      $('bgStatusNote').classList.add('hidden');
+      syncPassportControlInputs();
+      renderPassportAll();
+      showToast('Original background restored');
+    });
+    $('btnAutoAdjust').addEventListener('click', toggleAutoAdjust);
+
+    document.querySelectorAll('#bgSwatches .bg-swatch').forEach(sw => {
+      sw.addEventListener('click', () => {
+        state.passport.bgColor = sw.dataset.color;
+        syncPassportControlInputs();
+        if (!state.passport.bgRemoved) {
+          showToast('Tap "Remove Background" first to apply this color!', 3000);
+          return;
+        }
+        renderPassportAll();
+      });
+    });
+    $('bgCustomColor').addEventListener('input', e => {
+      state.passport.bgColor = e.target.value;
+      syncPassportControlInputs();
+      if (state.passport.bgRemoved) renderPassportAll();
+    });
+
+    const bindSlider = (sliderId, valId, prop) => {
+      $(sliderId).addEventListener('input', e => {
+        const v = parseInt(e.target.value, 10) || 0;
+        state.passport[prop] = v;
+        $(valId).textContent = v;
+        if (prop !== 'edgeSmooth') state.passport.autoEnhanced = false;
+        renderPassportAll();
+      });
+    };
+    bindSlider('slEdgeSmooth', 'valEdgeSmooth', 'edgeSmooth');
+    bindSlider('slBrightness', 'valBrightness', 'brightness');
+    bindSlider('slContrast', 'valContrast', 'contrast');
+    bindSlider('slWarmth', 'valWarmth', 'warmth');
+    bindSlider('slSaturation', 'valSaturation', 'saturation');
+
+    $('btnResetLighting').addEventListener('click', () => {
+      state.passport.brightness = 0;
+      state.passport.contrast = 0;
+      state.passport.warmth = 0;
+      state.passport.saturation = 0;
+      state.passport.autoEnhanced = false;
+      syncPassportControlInputs();
+      renderPassportAll();
+      showToast('Lighting reset');
+    });
+
+    $('btnPassPlus').addEventListener('click', () => {
+      if (state.passport.sets < 6) {
+        state.passport.sets++;
+        renderPassportAll();
+        showToast(`${state.passport.sets * 6} photos set on A4!`);
       }
     });
+    $('btnPassMinus').addEventListener('click', () => {
+      if (state.passport.sets > 1) {
+        state.passport.sets--;
+        renderPassportAll();
+      }
+    });
+
+    $('btnPassportContinue').addEventListener('click', continueFromPassport);
+
+    // --- Step 2 & 3 ---
     $('btnBackTo1').addEventListener('click', () => goToStep(1));
     $('btnBackTo2').addEventListener('click', () => goToStep(2));
     $('btnToStep3').addEventListener('click', proceedToPayment);
-
     $('printerSelect').addEventListener('change', enforcePrinterColorSupport);
 
     ['modeBW', 'modeColor'].forEach(id => {
@@ -1413,15 +1516,11 @@
     if ($('btnCopyUpiId')) $('btnCopyUpiId').addEventListener('click', copyUpiId);
     if ($('btnCashPay')) {
       $('btnCashPay').addEventListener('click', () => {
-        if (!window.confirm(`Pay ${fmtMoney(state.job ? state.job.totalAmount : 0)} in Cash at counter? Printing will start only after Admin approves.`)) {
-          return;
-        }
+        if (!window.confirm(`Pay ${fmtMoney(state.job ? state.job.totalAmount : 0)} in Cash at counter? Printing will start only after Admin approves.`)) return;
         submitPayment('cash');
       });
     }
-    if ($('btnPhonePePay')) {
-      $('btnPhonePePay').addEventListener('click', startPhonePePayment);
-    }
+    if ($('btnPhonePePay')) $('btnPhonePePay').addEventListener('click', startPhonePePayment);
     if ($('btnApprovedPaidPrint')) {
       $('btnApprovedPaidPrint').addEventListener('click', async () => {
         if (!state.job) return;
@@ -1450,7 +1549,7 @@
     $('btnTestPay').addEventListener('click', () => submitPayment('test'));
     $('btnNewPrint').addEventListener('click', resetForNewPrint);
 
-    // Crop modal
+    // --- Shared Crop Modal ---
     $('btnCloseCrop').addEventListener('click', closeCropper);
     $('btnCancelCrop2').addEventListener('click', closeCropper);
     $('btnRotateLeft').addEventListener('click', () => state.cropper && state.cropper.rotate(-90));
@@ -1460,11 +1559,18 @@
 
     document.querySelectorAll('#aspectChips .chip').forEach(chip => {
       chip.addEventListener('click', () => {
-        if (state.editingTarget === 'passport') return; // Strictly locked in passport mode!
         document.querySelectorAll('#aspectChips .chip').forEach(c => c.classList.remove('active'));
         chip.classList.add('active');
         const ratio = chip.dataset.aspect ? parseFloat(chip.dataset.aspect) : null;
-        if (state.cropper) state.cropper.setAspect(ratio, { lockAspect: Boolean(ratio) });
+        if (state.cropper) state.cropper.setAspect(ratio);
+      });
+    });
+
+    document.querySelectorAll('#idCropModeChips .chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        document.querySelectorAll('#idCropModeChips .chip').forEach(c => c.classList.remove('active'));
+        chip.classList.add('active');
+        if (state.cropper) state.cropper.setCropMode(chip.dataset.cropMode);
       });
     });
   }
