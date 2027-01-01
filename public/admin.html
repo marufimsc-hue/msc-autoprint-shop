@@ -122,11 +122,20 @@
           <div class="chip-group" id="queueFilters">
             <button type="button" class="chip active" data-filter="all">All</button>
             <button type="button" class="chip" data-filter="pending">Needs Action</button>
+            <button type="button" class="chip" data-filter="passport">📷 Photo Paper</button>
             <button type="button" class="chip" data-filter="printed">Printed</button>
             <button type="button" class="chip" data-filter="failed">Denied / Failed</button>
           </div>
           <button type="button" class="btn btn-outline btn-sm" id="btnRefreshJobs">Refresh</button>
         </div>
+      </div>
+
+      <div id="photoPaperAlertBanner" class="photo-paper-banner hidden">
+        <div style="display:flex;align-items:center;gap:10px;font-size:0.96rem;">
+          <span style="font-size:1.5rem;">📷</span>
+          <span id="photoPaperAlertText">PHOTO PAPER REQUIRED: Put Glossy Photo Paper in the printer before printing Passport Size Photos!</span>
+        </div>
+        <button type="button" class="btn btn-sm" id="btnFilterPhotoJobs" style="background:#fff;color:#7e22ce;font-weight:900;">View Photo Jobs</button>
       </div>
 
       <div id="jobsList"></div>
@@ -158,6 +167,11 @@
           <label for="s_rateColor">Color Print Rate</label>
           <input type="number" id="s_rateColor" class="input" min="0" step="0.5" />
           <div class="field-hint">Default: 10 rupees per copy/page</div>
+        </div>
+        <div class="field">
+          <label for="s_ratePassportPerSet">Passport Photo Rate (Per 6 Photos)</label>
+          <input type="number" id="s_ratePassportPerSet" class="input" min="0" step="1" />
+          <div class="field-hint">Default: ₹20 for 6 photos on Portrait A4 (Photo Paper)</div>
         </div>
         <div class="field">
           <label for="s_currencySymbol">Currency Symbol</label>

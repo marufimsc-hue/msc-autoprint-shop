@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div>
-          <div class="brand-title" id="shopName">QuickPrint Xerox & Digital</div>
+          <div class="brand-title" id="shopName">QuickPrint Xerox &amp; Digital</div>
           <div class="brand-sub" id="shopTagline">Scan • Upload • Crop • Pay • Auto Print</div>
         </div>
       </div>
@@ -28,7 +28,7 @@
 
     <!-- 4-Step Progress -->
     <nav class="stepper" aria-label="Print steps">
-      <div class="step-pill active" id="pill-1"><span class="step-num">1</span><span class="step-label">Upload</span></div>
+      <div class="step-pill active" id="pill-1"><span class="step-num">1</span><span class="step-label">Select &amp; Upload</span></div>
       <div class="step-pill" id="pill-2"><span class="step-num">2</span><span class="step-label">Print Setup</span></div>
       <div class="step-pill" id="pill-3"><span class="step-num">3</span><span class="step-label">Payment</span></div>
       <div class="step-pill" id="pill-4"><span class="step-num">4</span><span class="step-label">Status</span></div>
@@ -36,32 +36,54 @@
 
     <div id="globalNotice" class="notice notice-danger hidden"></div>
 
-    <!-- STEP 1: Choose Print Type & Upload -->
+    <!-- STEP 1: 3-Option Service Picker + Dedicated Upload Panels -->
     <section id="step-1" class="card">
-      <h1 class="card-title">Select Print Type</h1>
-      <p class="card-desc">Choose what you want to print, then upload your document or photo.</p>
 
-      <!-- 3 Service Mode Options -->
-      <div class="service-grid" role="radiogroup" aria-label="Print service type">
-        <button type="button" class="service-card selected" id="svcA4" data-service="a4">
-          <span class="service-icon" aria-hidden="true">📄</span>
-          <span class="service-title">A4 Document</span>
-          <span class="service-sub">PDF, Notes, Photos</span>
-        </button>
-        <button type="button" class="service-card" id="svcIdCard" data-service="id_card">
-          <span class="service-icon" aria-hidden="true">🪪</span>
-          <span class="service-title">ID Card</span>
-          <span class="service-sub">Front &amp; Back on A4</span>
-        </button>
-        <button type="button" class="service-card" id="svcPassport" data-service="passport">
-          <span class="service-icon" aria-hidden="true">🖼️</span>
-          <span class="service-title">Passport Photo</span>
-          <span class="service-sub">1.2 × 1.5 inch</span>
-        </button>
+      <!-- 1A: 3 MAIN OPTIONS (Shown immediately on QR scan!) -->
+      <div id="servicePickerView">
+        <h1 class="card-title" style="font-size:1.22rem;">What would you like to print?</h1>
+        <p class="card-desc">Choose an option below to get started quickly.</p>
+
+        <div class="service-grid">
+          <button type="button" class="service-card svc-a4" id="btnChooseA4">
+            <div class="service-icon" aria-hidden="true">📄</div>
+            <div style="flex:1;">
+              <div class="service-title">A4 Document</div>
+              <div class="service-desc">PDF files or photos • Free &amp; A4 crop • Multiple pages</div>
+            </div>
+            <span class="service-tag" id="tagA4Price">From ₹5</span>
+          </button>
+
+          <button type="button" class="service-card svc-id" id="btnChooseIdCard">
+            <div class="service-icon" aria-hidden="true">🪪</div>
+            <div style="flex:1;">
+              <div class="service-title">ID Card</div>
+              <div class="service-desc">Front &amp; Back upload • Freehand crop • Combined on 1 A4</div>
+            </div>
+            <span class="service-tag">Front &amp; Back</span>
+          </button>
+
+          <button type="button" class="service-card svc-passport" id="btnChoosePassport">
+            <div class="service-icon" aria-hidden="true">📷</div>
+            <div style="flex:1;">
+              <div class="service-title">Passport Size Photo</div>
+              <div class="service-desc">1.2 × 1.5 ratio • BG remove &amp; enhance • 6+ on A4</div>
+            </div>
+            <span class="service-tag" id="tagPassportPrice">₹20 / 6</span>
+          </button>
+        </div>
       </div>
 
-      <!-- MODE 1: A4 Document Workspace -->
-      <div id="workspaceA4">
+      <!-- 1B: OPTION 1 — A4 DOCUMENT -->
+      <div id="panelA4" class="hidden">
+        <div class="panel-head">
+          <div>
+            <h1 class="card-title" style="margin:0;">📄 A4 Document</h1>
+            <div style="font-size:0.84rem;color:var(--text-muted);">Upload photos (JPG, PNG, WebP) or PDF files. Crop, rotate, or remove pages anytime.</div>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" id="btnBackToServicesFromA4">← Change Option</button>
+        </div>
+
         <div class="dropzone" id="dropzone">
           <div class="dropzone-icon" aria-hidden="true">
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -89,134 +111,243 @@
         <div id="uploadProgress" class="notice notice-info hidden" style="margin-top:12px;">Uploading document...</div>
 
         <div id="fileList" class="file-list"></div>
+
+        <div class="btn-row">
+          <button type="button" class="btn btn-primary btn-grow" id="btnToStep2" disabled>
+            Continue to Print Settings →
+          </button>
+        </div>
       </div>
 
-      <!-- MODE 2: ID Card (Front & Back on A4) Workspace -->
-      <div id="workspaceIdCard" class="hidden">
-        <div class="notice notice-info" style="margin-bottom:12px;">
-          Upload <strong>Front</strong> and <strong>Back</strong> of your ID card (Aadhaar, PAN, Voter ID, License). Both are automatically arranged on a single A4 sheet at true ID card size (85.6 × 54 mm).
+      <!-- 1C: OPTION 2 — ID CARD (FRONT & BACK + FREEHAND CROP) -->
+      <div id="panelIdCard" class="hidden">
+        <div class="panel-head">
+          <div>
+            <h1 class="card-title" style="margin:0;">🪪 ID Card Print</h1>
+            <div style="font-size:0.84rem;color:var(--text-muted);">Upload Front and Back separately. Both include freehand &amp; 4-corner perspective crop!</div>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" id="btnBackToServicesFromId">← Change Option</button>
         </div>
 
-        <div class="id-slots-grid">
-          <!-- Front Slot -->
-          <div class="id-slot" id="idFrontSlot">
+        <div class="id-upload-grid">
+          <!-- Front Upload Slot -->
+          <div class="id-slot" id="idSlotFront">
             <div class="id-slot-label">1. Front Side</div>
-            <div class="id-slot-preview" id="idFrontPreview">No image uploaded</div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-primary btn-sm" style="flex:1;" id="btnIdFrontPick">Upload</button>
-              <button type="button" class="btn btn-outline btn-sm" id="btnIdFrontCam" title="Take Photo">📷</button>
+            <div class="id-slot-preview" id="idFrontPreviewWrap">
+              <div class="id-slot-empty" id="idFrontEmpty">Tap below to upload or capture Front Side</div>
+              <img id="idFrontImg" class="hidden" alt="ID Card Front" />
             </div>
-            <div style="display:flex;gap:6px;" class="hidden" id="idFrontActions">
-              <button type="button" class="btn btn-outline btn-sm" style="flex:1;" id="btnIdFrontCrop">Crop / Rotate</button>
+            <div class="id-slot-btns">
+              <button type="button" class="btn btn-primary btn-sm" id="btnIdFrontUpload">Upload Front</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btnIdFrontCam">Camera</button>
+            </div>
+            <div class="id-slot-btns hidden" id="idFrontEditRow">
+              <button type="button" class="btn btn-outline btn-sm" id="btnIdFrontCrop">Crop Again</button>
               <button type="button" class="btn btn-soft-danger btn-sm" id="btnIdFrontRemove">Remove</button>
             </div>
-            <input type="file" id="idFrontInput" accept="image/jpeg,image/png,image/webp" class="hidden" />
+            <input type="file" id="idFrontFileInput" accept="image/jpeg,image/png,image/webp" class="hidden" />
             <input type="file" id="idFrontCamInput" accept="image/*" capture="environment" class="hidden" />
           </div>
 
-          <!-- Back Slot -->
-          <div class="id-slot" id="idBackSlot">
+          <!-- Back Upload Slot -->
+          <div class="id-slot" id="idSlotBack">
             <div class="id-slot-label">2. Back Side</div>
-            <div class="id-slot-preview" id="idBackPreview">No image uploaded</div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-primary btn-sm" style="flex:1;" id="btnIdBackPick">Upload</button>
-              <button type="button" class="btn btn-outline btn-sm" id="btnIdBackCam" title="Take Photo">📷</button>
+            <div class="id-slot-preview" id="idBackPreviewWrap">
+              <div class="id-slot-empty" id="idBackEmpty">Tap below to upload or capture Back Side</div>
+              <img id="idBackImg" class="hidden" alt="ID Card Back" />
             </div>
-            <div style="display:flex;gap:6px;" class="hidden" id="idBackActions">
-              <button type="button" class="btn btn-outline btn-sm" style="flex:1;" id="btnIdBackCrop">Crop / Rotate</button>
+            <div class="id-slot-btns">
+              <button type="button" class="btn btn-primary btn-sm" id="btnIdBackUpload">Upload Back</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btnIdBackCam">Camera</button>
+            </div>
+            <div class="id-slot-btns hidden" id="idBackEditRow">
+              <button type="button" class="btn btn-outline btn-sm" id="btnIdBackCrop">Crop Again</button>
               <button type="button" class="btn btn-soft-danger btn-sm" id="btnIdBackRemove">Remove</button>
             </div>
-            <input type="file" id="idBackInput" accept="image/jpeg,image/png,image/webp" class="hidden" />
+            <input type="file" id="idBackFileInput" accept="image/jpeg,image/png,image/webp" class="hidden" />
             <input type="file" id="idBackCamInput" accept="image/*" capture="environment" class="hidden" />
           </div>
         </div>
 
-        <div class="field" style="margin-bottom:10px;">
-          <label>A4 Arrangement Layout</label>
-          <div class="layout-toggle-row">
-            <button type="button" class="layout-btn active" id="btnIdLayoutVertical" data-layout="vertical">
-              <span>⬛ / ⬛</span>
-              <span>Top &amp; Bottom (Up / Down)</span>
-            </button>
-            <button type="button" class="layout-btn" id="btnIdLayoutHorizontal" data-layout="horizontal">
-              <span>⬛ | ⬛</span>
-              <span>Side by Side (Left / Right)</span>
-            </button>
-          </div>
+        <div class="a4-preview-wrap">
+          <div class="a4-preview-label">Live Portrait A4 Sheet Preview (1 Page)</div>
+          <canvas id="idSheetPreviewCanvas" class="a4-preview-canvas"></canvas>
         </div>
 
-        <label style="display:inline-flex;align-items:center;gap:8px;font-size:0.84rem;font-weight:700;cursor:pointer;">
-          <input type="checkbox" id="chkIdBorder" checked />
-          Show thin cutting border around each card
-        </label>
+        <div id="idUploadProgress" class="notice notice-info hidden" style="margin-top:12px;">Preparing A4 ID Card sheet...</div>
 
-        <div class="a4-preview-wrap">
-          <div class="a4-preview-label">Live A4 Print Preview (Front &amp; Back)</div>
-          <canvas id="idCardPreviewCanvas" class="a4-preview-canvas"></canvas>
+        <div class="btn-row">
+          <button type="button" class="btn btn-primary btn-grow" id="btnIdContinue" disabled>
+            Continue to Print Settings →
+          </button>
         </div>
       </div>
 
-      <!-- MODE 3: Passport Size Photo (Locked 1.2 × 1.5 inch) Workspace -->
-      <div id="workspacePassport" class="hidden">
-        <div class="notice notice-success" style="margin-bottom:12px;">
-          <strong>Exact Size: 1.2 × 1.5 inch.</strong> Crop ratio is <strong>strictly locked</strong> (not freehand) so your face and photo shape will <strong>never stretch or distort</strong>.
+      <!-- 1D: OPTION 3 — PASSPORT SIZE PHOTO -->
+      <div id="panelPassport" class="hidden">
+        <div class="panel-head">
+          <div>
+            <h1 class="card-title" style="margin:0;">📷 Passport Size Photo</h1>
+            <div style="font-size:0.84rem;color:var(--text-muted);">Fixed 1.2 × 1.5 ratio • Auto-arranged 6 per row on Portrait A4 (Photo Paper)</div>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" id="btnBackToServicesFromPass">← Change Option</button>
         </div>
 
-        <div class="passport-slot" id="passportSlot">
-          <div class="passport-thumb" id="passportPreview">1.2 × 1.5 in<br/>No photo</div>
-          <div style="display:flex;flex-direction:column;gap:8px;">
-            <div style="font-weight:800;font-size:0.95rem;">Upload Your Portrait Photo</div>
-            <div style="font-size:0.78rem;color:var(--text-muted);">Straight face photo with good lighting works best.</div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-primary btn-sm" id="btnPassportPick">Choose Photo</button>
-              <button type="button" class="btn btn-outline btn-sm" id="btnPassportCam">Take Photo</button>
+        <!-- Initial Upload Zone for Passport Photo -->
+        <div class="dropzone" id="passportDropzone">
+          <div class="dropzone-icon" style="background:#ede9fe;color:#6d28d9;" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+              <circle cx="12" cy="13" r="4"></circle>
+            </svg>
+          </div>
+          <div style="font-weight:800;font-size:1rem;">Upload a Clear Portrait Photo</div>
+          <div style="font-size:0.82rem;color:var(--text-muted);margin-top:4px;">Locked <strong>1.2 × 1.5</strong> crop • Optional AI BG removal &amp; lighting enhancement</div>
+          <div class="dropzone-actions">
+            <button type="button" class="btn btn-primary" id="btnPassportUpload" style="background:#7c3aed;">
+              Choose Photo / Gallery
+            </button>
+            <button type="button" class="btn btn-outline" id="btnPassportCam">
+              Take Photo
+            </button>
+          </div>
+          <input type="file" id="passportFileInput" accept="image/jpeg,image/png,image/webp" class="hidden" />
+          <input type="file" id="passportCamInput" accept="image/*" capture="user" class="hidden" />
+        </div>
+
+        <!-- Passport Studio (Shown after photo is cropped in 1.2 : 1.5) -->
+        <div id="passportStudioArea" class="hidden">
+          <div class="passport-editor-grid">
+            <!-- Left: Single Cropped Photo Preview -->
+            <div class="passport-photo-box">
+              <canvas id="passportPhotoPreview" class="passport-photo-canvas"></canvas>
+              <div style="font-size:0.74rem;font-weight:700;color:#6d28d9;margin-top:6px;">Size: 1.2″ × 1.5″</div>
+              <div style="display:flex;gap:6px;margin-top:8px;">
+                <button type="button" class="btn btn-outline btn-sm" id="btnPassportRecrop" style="flex:1;padding:6px 8px;font-size:0.76rem;min-height:34px;">Re-Crop</button>
+                <button type="button" class="btn btn-outline btn-sm" id="btnPassportReplace" style="flex:1;padding:6px 8px;font-size:0.76rem;min-height:34px;">New Photo</button>
+              </div>
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;" class="hidden" id="passportActions">
-              <button type="button" class="btn btn-outline btn-sm" id="btnPassportCrop">Adjust Locked Crop</button>
-              <button type="button" class="btn btn-soft-danger btn-sm" id="btnPassportRemove">Remove</button>
+
+            <!-- Right: 4 Optional Enhancement Controls -->
+            <div class="passport-controls">
+              <!-- 1. Background Removal & Auto Adjust -->
+              <div class="studio-box">
+                <div class="studio-box-title">
+                  <span>1. Quick Studio Tools</span>
+                  <span class="optional-tag">Optional</span>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-primary btn-sm" id="btnRemoveBg" style="background:#7c3aed;flex:1;">
+                    Remove Background
+                  </button>
+                  <button type="button" class="btn btn-outline btn-sm" id="btnUndoBg" style="display:none;">
+                    Restore BG
+                  </button>
+                  <button type="button" class="btn btn-outline btn-sm" id="btnAutoAdjust" style="flex:1;">
+                    Auto Adjust
+                  </button>
+                </div>
+                <div id="bgStatusNote" class="notice notice-info hidden" style="margin-top:8px;margin-bottom:0;font-size:0.78rem;padding:7px 10px;"></div>
+                <div id="edgeSmoothRow" class="slider-row hidden" style="margin-top:10px;margin-bottom:0;">
+                  <label for="slEdgeSmooth">Edge Soft</label>
+                  <input type="range" id="slEdgeSmooth" min="4" max="42" value="22" />
+                  <span id="valEdgeSmooth">22</span>
+                </div>
+              </div>
+
+              <!-- 2. Background Color Fill -->
+              <div class="studio-box" id="bgColorBox">
+                <div class="studio-box-title">
+                  <span>2. Background Color</span>
+                  <span class="optional-tag">After BG Remove</span>
+                </div>
+                <div class="bg-swatches" id="bgSwatches">
+                  <button type="button" class="bg-swatch active" data-color="#FFFFFF" title="Pure White" style="background:#FFFFFF;"></button>
+                  <button type="button" class="bg-swatch" data-color="#D6EAF8" title="Sky Blue" style="background:#D6EAF8;"></button>
+                  <button type="button" class="bg-swatch" data-color="#1E6FD9" title="Classic Blue" style="background:#1E6FD9;"></button>
+                  <button type="button" class="bg-swatch" data-color="#0B3D91" title="Royal Blue" style="background:#0B3D91;"></button>
+                  <button type="button" class="bg-swatch" data-color="#E5E7EB" title="Light Grey" style="background:#E5E7EB;"></button>
+                  <button type="button" class="bg-swatch" data-color="#C62828" title="Passport Red" style="background:#C62828;"></button>
+                  <input type="color" id="bgCustomColor" class="bg-color-picker" value="#FFFFFF" title="Custom Color" />
+                </div>
+              </div>
+
+              <!-- 3. Lighting Adjustment -->
+              <div class="studio-box">
+                <div class="studio-box-title">
+                  <span>3. Lighting Adjustment</span>
+                  <button type="button" class="btn btn-outline btn-sm" id="btnResetLighting" style="padding:3px 8px;min-height:26px;font-size:0.72rem;">Reset</button>
+                </div>
+                <div class="slider-row">
+                  <label for="slBrightness">Brightness</label>
+                  <input type="range" id="slBrightness" min="-45" max="45" value="0" />
+                  <span id="valBrightness">0</span>
+                </div>
+                <div class="slider-row">
+                  <label for="slContrast">Contrast</label>
+                  <input type="range" id="slContrast" min="-45" max="45" value="0" />
+                  <span id="valContrast">0</span>
+                </div>
+                <div class="slider-row">
+                  <label for="slWarmth">Warmth</label>
+                  <input type="range" id="slWarmth" min="-40" max="40" value="0" />
+                  <span id="valWarmth">0</span>
+                </div>
+                <div class="slider-row" style="margin-bottom:0;">
+                  <label for="slSaturation">Color</label>
+                  <input type="range" id="slSaturation" min="-40" max="40" value="0" />
+                  <span id="valSaturation">0</span>
+                </div>
+              </div>
             </div>
-            <input type="file" id="passportInput" accept="image/jpeg,image/png,image/webp" class="hidden" />
-            <input type="file" id="passportCamInput" accept="image/*" capture="user" class="hidden" />
+          </div>
+
+          <!-- Live Portrait A4 Sheet Preview (Auto-arranged 6 Photos!) -->
+          <div class="a4-preview-wrap" style="margin-top:16px;">
+            <div class="a4-preview-label">Live Portrait A4 Sheet • Glossy Photo Paper (Color)</div>
+            <canvas id="passportSheetPreviewCanvas" class="a4-preview-canvas"></canvas>
+          </div>
+
+          <!-- +6 Photo Quantity & Price Bar -->
+          <div class="photo-qty-bar">
+            <div class="photo-qty-controls">
+              <button type="button" class="photo-minus-btn" id="btnPassMinus" aria-label="Remove 6 photos" disabled>−</button>
+              <div style="text-align:center;min-width:130px;">
+                <div style="font-size:1.12rem;font-weight:900;color:#4c1d95;" id="passCountLabel">6 Photos</div>
+                <div style="font-size:0.76rem;color:#6d28d9;font-weight:700;" id="passRowsLabel">1 Row on A4 Sheet</div>
+              </div>
+              <button type="button" class="photo-plus-btn" id="btnPassPlus" aria-label="Add 6 more photos">+</button>
+            </div>
+            <div class="photo-price-pill">
+              <div class="photo-price-label">Total Price</div>
+              <div class="photo-price-value" id="passTotalPrice">₹20</div>
+            </div>
+          </div>
+
+          <div id="passUploadProgress" class="notice notice-info hidden" style="margin-top:12px;">Preparing Portrait A4 Photo Sheet...</div>
+
+          <div class="btn-row">
+            <button type="button" class="btn btn-primary btn-grow" id="btnPassportContinue" style="background:#7c3aed;">
+              Continue to Print Settings →
+            </button>
           </div>
         </div>
-
-        <div class="field" style="margin-bottom:10px;">
-          <label>How Many Photos on 1 A4 Sheet?</label>
-          <div class="count-chips" id="passportCountChips">
-            <button type="button" class="count-chip" data-count="6">6</button>
-            <button type="button" class="count-chip active" data-count="8">8</button>
-            <button type="button" class="count-chip" data-count="12">12</button>
-            <button type="button" class="count-chip" data-count="15">15</button>
-            <button type="button" class="count-chip" data-count="20">20</button>
-            <button type="button" class="count-chip" data-count="30">30</button>
-          </div>
-          <div class="field-hint">All photos are tiled at exact <strong>1.2 × 1.5 in</strong> physical size at 300 DPI with safe margins.</div>
-        </div>
-
-        <label style="display:inline-flex;align-items:center;gap:8px;font-size:0.84rem;font-weight:700;cursor:pointer;">
-          <input type="checkbox" id="chkPassportBorder" checked />
-          Show thin cutting border around each photo
-        </label>
-
-        <div class="a4-preview-wrap">
-          <div class="a4-preview-label" id="passportPreviewLabel">Live A4 Sheet Preview (8 Photos • 1.2 × 1.5 in each)</div>
-          <canvas id="passportPreviewCanvas" class="a4-preview-canvas"></canvas>
-        </div>
-      </div>
-
-      <div id="composeProgress" class="notice notice-info hidden" style="margin-top:12px;">Preparing A4 print-ready sheet...</div>
-
-      <div class="btn-row">
-        <button type="button" class="btn btn-primary btn-grow" id="btnToStep2" disabled>
-          Continue to Print Settings →
-        </button>
       </div>
     </section>
 
     <!-- STEP 2: Print Settings -->
     <section id="step-2" class="card hidden">
-      <h1 class="card-title">Print Settings</h1>
-      <p class="card-desc">Choose your printer, color mode, and number of copies. Price updates automatically.</p>
+      <div class="panel-head">
+        <div>
+          <h1 class="card-title" style="margin:0;">Print Settings</h1>
+          <div style="font-size:0.84rem;color:var(--text-muted);" id="step2SubDesc">Choose your printer, color mode, and number of copies. Price updates automatically.</div>
+        </div>
+        <span class="badge badge-blue" id="step2TypeBadge">A4 Document</span>
+      </div>
+
+      <div id="passportStep2Notice" class="notice notice-info hidden" style="background:#f5f3ff;border-color:#c4b5fd;color:#5b21b6;">
+        📷 <strong>Passport Size Photo:</strong> Printed in <strong>Color on Glossy Photo Paper</strong> (Portrait A4). Our staff will receive a clear Photo Paper alert!
+      </div>
 
       <div class="field">
         <label for="printerSelect">Select Printer</label>
@@ -224,7 +355,7 @@
         <div class="field-hint" id="printerHint">Pre-selected with the shop's default printer.</div>
       </div>
 
-      <div class="field">
+      <div class="field" id="colorModeField">
         <label>Color Mode</label>
         <div class="mode-grid">
           <div class="mode-card selected" id="modeBW" data-mode="bw" role="button" tabindex="0">
@@ -241,7 +372,7 @@
       </div>
 
       <div class="field">
-        <label for="copiesInput">Number of Copies</label>
+        <label for="copiesInput" id="copiesFieldLabel">Number of Copies</label>
         <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
           <div class="copies-control">
             <button type="button" class="copies-btn" id="copiesMinus" aria-label="Decrease copies">−</button>
@@ -258,8 +389,9 @@
       </div>
 
       <div class="summary-box">
-        <div class="summary-row"><span>Total Pages</span><strong id="sumPages">1</strong></div>
-        <div class="summary-row"><span>Copies</span><strong id="sumCopies">1</strong></div>
+        <div class="summary-row"><span>Service</span><strong id="sumService">A4 Document</strong></div>
+        <div class="summary-row" id="sumPagesRow"><span id="sumPagesLabel">Total Pages</span><strong id="sumPages">1</strong></div>
+        <div class="summary-row"><span>Copies / Sheets</span><strong id="sumCopies">1</strong></div>
         <div class="summary-row"><span>Print Type</span><strong id="sumMode">Black &amp; White</strong></div>
         <div class="summary-row"><span>Rate</span><strong id="sumRate">₹5 / page</strong></div>
         <div class="summary-row summary-total"><span>Total Amount</span><strong id="sumTotal">₹5</strong></div>
@@ -283,7 +415,7 @@
 
       <div class="summary-box" style="margin-top:0;">
         <div class="summary-row"><span>Printer</span><strong id="payPrinter">-</strong></div>
-        <div class="summary-row"><span>Mode / Pages / Copies</span><strong id="payDetails">-</strong></div>
+        <div class="summary-row"><span>Details</span><strong id="payDetails">-</strong></div>
         <div class="summary-row summary-total"><span>Amount to Pay</span><strong id="payTotal">₹5</strong></div>
       </div>
 
@@ -303,7 +435,7 @@
         </div>
       </div>
 
-      <!-- Clean 2-Button Payment Choice: Manual Scan & Pay | Secure Cash -->
+      <!-- Clean 2-Button Payment Choice -->
       <div id="paymentChoiceGrid" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0;">
         <button type="button" id="btnChooseUpiApps" class="card" style="margin:0;padding:18px 12px;text-align:center;cursor:pointer;border:2px solid #5f259f;background:#f5f3ff;">
           <div style="font-size:1.9rem;line-height:1;">📲</div>
@@ -317,7 +449,7 @@
         </button>
       </div>
 
-      <!-- Counter QR Scan & Pay Section (No Broken UPI Links — Works 100% with PhonePe Merchant QR!) -->
+      <!-- Counter QR Scan & Pay Section -->
       <div id="upiSection" class="pay-qr-box hidden">
         <div style="font-weight:900;font-size:1rem;color:#5b21b6;margin-bottom:6px;">Scan Shop Counter QR &amp; Pay</div>
 
@@ -389,7 +521,6 @@
         <div id="cashCodeText" style="font-size:1.9rem;font-weight:900;letter-spacing:2px;color:#0c4a6e;margin-top:4px;">CASH-0000</div>
       </div>
 
-      <!-- Unlocked AFTER Shopkeeper Approves (Scan Counter QR -> Auto Print after Pay) -->
       <div id="approvedPayNowBox" class="pay-qr-box hidden" style="margin:0 auto 14px;border-color:#5f259f;background:#f5f3ff;">
         <div style="font-weight:900;font-size:1.02rem;color:#5b21b6;margin-bottom:4px;">✅ Approved! Scan Counter QR &amp; Pay</div>
         <div style="background:#fff;border:2px dashed #7c3aed;border-radius:10px;padding:10px;margin:8px auto 10px;max-width:320px;">
@@ -413,7 +544,7 @@
       <div class="summary-box">
         <div class="summary-row"><span>Printer</span><strong id="stPrinter">-</strong></div>
         <div class="summary-row"><span>Print Mode</span><strong id="stMode">-</strong></div>
-        <div class="summary-row"><span>Pages × Copies</span><strong id="stPagesCopies">-</strong></div>
+        <div class="summary-row"><span>Quantity</span><strong id="stPagesCopies">-</strong></div>
         <div class="summary-row"><span>Amount</span><strong id="stAmount">-</strong></div>
         <div class="summary-row"><span>Payment Status</span><strong id="stPayStatus">-</strong></div>
       </div>
@@ -424,13 +555,13 @@
     </section>
   </div>
 
-  <!-- Crop & Rotate Modal -->
+  <!-- Shared Smart Crop & Rotate Modal -->
   <div id="cropModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="cropModalTitle">
     <div class="modal-card">
       <div class="modal-header">
         <div>
           <h2 id="cropModalTitle" style="font-size:1.05rem;font-weight:800;">Crop &amp; Rotate Document</h2>
-          <div style="font-size:0.78rem;color:var(--text-muted);">Drag corners to crop extra borders, or rotate to fix orientation.</div>
+          <div id="cropModalSub" style="font-size:0.78rem;color:var(--text-muted);">Drag corners to crop extra borders, or rotate to fix orientation.</div>
         </div>
         <button type="button" class="btn btn-outline btn-sm" id="btnCloseCrop">Cancel</button>
       </div>
@@ -446,13 +577,22 @@
           <button type="button" class="btn btn-outline btn-sm" id="btnResetCrop">Reset</button>
         </div>
 
+        <!-- A4 Mode chips (NO ID Card / Passport options inside A4 Document!) -->
         <div class="chip-group" id="aspectChips">
           <button type="button" class="chip active" data-aspect="">Free</button>
           <button type="button" class="chip" data-aspect="0.707">A4</button>
-          <button type="button" class="chip" data-aspect="1.586">ID Card</button>
-          <button type="button" class="chip" data-aspect="0.8">Passport 1.2×1.5"</button>
         </div>
-        <span class="lock-badge hidden" id="cropLockBadge">🔒 Locked: 1.2 × 1.5 in (No Distortion)</span>
+
+        <!-- ID Card Mode chips (Freehand Box & 4-Corner Perspective Straighten) -->
+        <div class="chip-group hidden" id="idCropModeChips">
+          <button type="button" class="chip active" data-crop-mode="rect">Freehand Crop</button>
+          <button type="button" class="chip" data-crop-mode="quad">4-Corner Straighten</button>
+        </div>
+
+        <!-- Passport Mode badge (Strictly locked 1.2 : 1.5!) -->
+        <div class="hidden" id="passportRatioBadge">
+          <span class="badge badge-green" style="font-size:0.78rem;padding:6px 12px;">Locked Ratio: 1.2 × 1.5</span>
+        </div>
       </div>
 
       <div class="btn-row" style="margin-top:14px;">
@@ -467,7 +607,7 @@
   <script src="/js/config.js"></script>
   <script src="/js/qrcode.js"></script>
   <script src="/js/cropper.js"></script>
-  <script src="/js/sheet-composer.js"></script>
+  <script src="/js/passport-studio.js"></script>
   <script src="/js/customer.js"></script>
 </body>
 </html>
