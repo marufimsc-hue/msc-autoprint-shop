@@ -7,7 +7,8 @@ param(
     [string]$PrinterName = "",
     [int]$Copies = 1,
     [ValidateSet("bw", "color")]
-    [string]$ColorMode = "bw"
+    [string]$ColorMode = "bw",
+    [switch]$ExactA4
 )
 
 $ErrorActionPreference = "Stop"
@@ -103,7 +104,8 @@ function Print-ImageSilent {
         [string]$PathToFile,
         [string]$TargetPrinter,
         [int]$NumCopies,
-        [bool]$UseColor
+        [bool]$UseColor,
+        [bool]$UseExactA4 = $false
     )
 
     Add-Type -AssemblyName System.Drawing
@@ -117,13 +119,24 @@ function Print-ImageSilent {
         }
         $doc.PrinterSettings.Copies = [int16]([Math]::Max(1, [Math]::Min(500, $NumCopies)))
         $doc.DefaultPageSettings.Color = $UseColor
-        $doc.DefaultPageSettings.Landscape = ($img.Width -gt $img.Height)
-        $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(25, 25, 25, 25)
+        if ($UseExactA4) {
+            $doc.DefaultPageSettings.Landscape = $false
+            $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
+            foreach ($ps in $doc.PrinterSettings.PaperSizes) {
+                if ($ps.Kind -eq [System.Drawing.Printing.PaperKind]::A4) {
+                    $doc.DefaultPageSettings.PaperSize = $ps
+                    break
+                }
+            }
+        } else {
+            $doc.DefaultPageSettings.Landscape = ($img.Width -gt $img.Height)
+            $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(25, 25, 25, 25)
+        }
         $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
 
         $doc.add_PrintPage({
             param($sender, $e)
-            $bounds = $e.MarginBounds
+            $bounds = if ($UseExactA4) { $e.PageBounds } else { $e.MarginBounds }
             $imgW = [double]$img.Width
             $imgH = [double]$img.Height
             $ratio = [Math]::Min($bounds.Width / $imgW, $bounds.Height / $imgH)
@@ -198,7 +211,7 @@ try {
             if ($ext -eq ".webp") {
                 throw "WebP direct printing is not supported by .NET Framework GDI+. Please upload JPG/PNG (the browser cropper automatically exports JPG/PNG)."
             }
-            Print-ImageSilent -PathToFile $FilePath -TargetPrinter $PrinterName -NumCopies $safeCopies -UseColor $useColor
+            Print-ImageSilent -PathToFile $FilePath -TargetPrinter $PrinterName -NumCopies $safeCopies -UseColor $useColor -UseExactA4 $ExactA4.IsPresent
             Write-JsonResult ([PSCustomObject]@{
                 ok      = $true
                 method  = "gdi_image"
