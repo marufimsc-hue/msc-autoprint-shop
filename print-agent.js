@@ -166,7 +166,13 @@ async function processJob(job) {
   if (targetPrinter && targetPrinter !== job.printer) {
     console.log(`[Agent] Mapping "${job.printer || '(empty)'}" -> "${targetPrinter}"`);
   }
-  console.log(`[Agent] Printing job ${job.jobNumber} -> "${targetPrinter || 'Windows Default'}" (${job.copies} copies, ${job.colorMode})`);
+  if (job.requiresPhotoPaper || job.jobType === 'passport') {
+    console.log('****************************************************************');
+    console.log(`*** PHOTO PAPER REQUIRED! Load Glossy Photo Paper in printer ***`);
+    console.log(`*** Job ${job.jobNumber}: ${job.photoCount || 6} Passport Photos (Color A4) ***`);
+    console.log('****************************************************************');
+  }
+  console.log(`[Agent] Printing job ${job.jobNumber} (${job.jobType || 'a4'}) -> "${targetPrinter || 'Windows Default'}" (${job.copies} copies, ${job.colorMode})`);
   const tempFiles = [];
   let actualPrinter = targetPrinter || job.printer;
   try {
@@ -178,13 +184,17 @@ async function processJob(job) {
       fs.writeFileSync(tmpPath, data);
       tempFiles.push(tmpPath);
 
-      const res = await runPowerShell([
+      const psArgs = [
         '-Action', 'print',
         '-FilePath', tmpPath,
         '-PrinterName', targetPrinter || '',
         '-Copies', String(job.copies),
         '-ColorMode', job.colorMode === 'color' ? 'color' : 'bw'
-      ]);
+      ];
+      if (job.exactA4 || job.jobType === 'passport' || job.jobType === 'id_card') {
+        psArgs.push('-ExactA4');
+      }
+      const res = await runPowerShell(psArgs);
       if (!res || !res.ok) {
         throw new Error((res && res.error) || `Failed to print ${page.name}`);
       }

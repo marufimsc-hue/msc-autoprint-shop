@@ -191,6 +191,7 @@ function getDefaultSettings() {
     // Pricing
     rateBW: 5,
     rateColor: 10,
+    ratePassportPerSet: 20, // Price per 6 passport-size photos on portrait A4
     billingUnit: 'per_page', // 'per_page' (pages * copies * rate) or 'per_copy' (copies * rate)
     defaultColorMode: 'bw', // 'bw' | 'color'
     defaultCopies: 1,
@@ -270,7 +271,8 @@ function loadJobs() {
 
 let settings = loadSettings();
 let jobs = loadJobs();
-firestore.configure(settings.firebase || {});
+const fbDisabledByEnv = String(process.env.DISABLE_FIREBASE_SYNC || '').toLowerCase() === 'true';
+firestore.configure(fbDisabledByEnv ? { enabled: false } : (settings.firebase || {}));
 phonepe.configure(settings.phonepe || {});
 
 function saveSettings() {
@@ -396,6 +398,7 @@ function publicSettings(req) {
     baseUrl: getDetectedBaseUrl(req),
     rateBW: Number(settings.rateBW),
     rateColor: Number(settings.rateColor),
+    ratePassportPerSet: Number(settings.ratePassportPerSet ?? 20),
     billingUnit: settings.billingUnit,
     defaultColorMode: settings.defaultColorMode,
     defaultCopies: Number(settings.defaultCopies) || 1,
@@ -453,6 +456,11 @@ function sanitizeJobForCustomer(job) {
   return {
     id: job.id,
     jobNumber: job.jobNumber,
+    jobType: job.jobType || 'a4', // 'a4' | 'id_card' | 'passport'
+    photoCount: Number(job.photoCount) || 0,
+    passportSets: Number(job.passportSets) || 0,
+    requiresPhotoPaper: Boolean(job.requiresPhotoPaper || job.jobType === 'passport'),
+    exactA4: Boolean(job.exactA4 || job.jobType === 'passport' || job.jobType === 'id_card'),
     status: job.status,
     paymentStatus: job.paymentStatus,
     paymentMethod: job.paymentMethod,
@@ -542,6 +550,7 @@ function broadcastSettings() {
     testMode: settings.testMode,
     rateBW: settings.rateBW,
     rateColor: settings.rateColor,
+    ratePassportPerSet: Number(settings.ratePassportPerSet ?? 20),
     defaultPrinter: resolveDefaultPrinterName(),
     printers: settings.printers,
     agentStatus: getAgentStatus()
@@ -692,13 +701,17 @@ async function dispatchJobPrint(job) {
       if (!fs.existsSync(filePath)) {
         throw new Error(`Uploaded file missing: ${page.name}`);
       }
-      const res = await runPowerShellJson([
+      const psArgs = [
         '-Action', 'print',
         '-FilePath', filePath,
         '-PrinterName', job.printer,
         '-Copies', String(job.copies),
         '-ColorMode', job.colorMode === 'color' ? 'color' : 'bw'
-      ], 60000);
+      ];
+      if (job.exactA4 || job.jobType === 'passport' || job.jobType === 'id_card') {
+        psArgs.push('-ExactA4');
+      }
+      const res = await runPowerShellJson(psArgs, 60000);
       if (!res || !res.ok) {
         errors.push((res && res.error) || `Failed to print ${page.name}`);
       }
@@ -946,6 +959,11 @@ async function handleApi(req, res, urlObj) {
       id,
       jobNumber,
       accessToken,
+      jobType: 'a4', // 'a4' | 'id_card' | 'passport'
+      photoCount: 0,
+      passportSets: 0,
+      requiresPhotoPaper: false,
+      exactA4: false,
       status: 'draft', // draft | awaiting_payment | awaiting_payment_verify | awaiting_approval | queued_for_agent | printing | printed | print_failed | denied | cancelled
       paymentStatus: 'unpaid', // unpaid | pending_verification | paid
       paymentMethod: '',
@@ -1147,6 +1165,12 @@ async function handleApi(req, res, urlObj) {
       const body = await readJsonBody(req);
       const enabledPrinters = getEnabledPrinters();
 
+      const allowedTypes = ['a4', 'id_card', 'passport'];
+      const jobType = allowedTypes.includes(body.jobType) ? body.jobType : (job.jobType || 'a4');
+      job.jobType = jobType;
+      job.requiresPhotoPaper = jobType === 'passport';
+      job.exactA4 = jobType === 'passport' || jobType === 'id_card';
+
       if (settings.allowCustomerPrinterSelect && body.printer) {
         const match = enabledPrinters.find(p => p.name === body.printer);
         if (!match) return sendError(res, 400, 'Selected printer is not available');
@@ -1156,7 +1180,7 @@ async function handleApi(req, res, urlObj) {
       }
 
       const selectedPrinterObj = enabledPrinters.find(p => p.name === job.printer);
-      let colorMode = body.colorMode === 'color' ? 'color' : 'bw';
+      let colorMode = jobType === 'passport' ? 'color' : (body.colorMode === 'color' ? 'color' : 'bw');
       if (colorMode === 'color' && selectedPrinterObj && selectedPrinterObj.supportsColor === false) {
         return sendError(res, 400, 'Selected printer only supports Black & White printing');
       }
@@ -1166,11 +1190,25 @@ async function handleApi(req, res, urlObj) {
       job.colorMode = colorMode;
       job.copies = copies;
       job.pageCount = job.pages.reduce((sum, p) => sum + (p.pageCount || 1), 0);
-      const calc = calculateAmount(job.pageCount, job.copies, job.colorMode);
-      job.ratePerUnit = calc.rate;
-      job.billingUnit = settings.billingUnit;
+
+      if (jobType === 'passport') {
+        const sets = Math.max(1, Math.min(6, parseInt(body.passportSets, 10) || 1));
+        const ratePerSet = Number(settings.ratePassportPerSet ?? 20);
+        job.passportSets = sets;
+        job.photoCount = sets * 6;
+        job.ratePerUnit = ratePerSet;
+        job.billingUnit = 'per_set_6';
+        job.totalAmount = Math.round(sets * ratePerSet * copies * 100) / 100;
+      } else {
+        job.passportSets = 0;
+        job.photoCount = 0;
+        const calc = calculateAmount(job.pageCount, job.copies, job.colorMode);
+        job.ratePerUnit = calc.rate;
+        job.billingUnit = settings.billingUnit;
+        job.totalAmount = calc.total;
+      }
+
       job.currencySymbol = settings.currencySymbol;
-      job.totalAmount = calc.total;
       job.customerNote = String(body.customerNote || '').slice(0, 200);
       job.status = 'awaiting_payment';
       job.requiresApproval = Boolean(settings.approvalControlEnabled);
@@ -1492,6 +1530,7 @@ async function handleApi(req, res, urlObj) {
 
       if (body.rateBW !== undefined) settings.rateBW = num(body.rateBW, 0, 10000, settings.rateBW);
       if (body.rateColor !== undefined) settings.rateColor = num(body.rateColor, 0, 10000, settings.rateColor);
+      if (body.ratePassportPerSet !== undefined) settings.ratePassportPerSet = num(body.ratePassportPerSet, 0, 10000, settings.ratePassportPerSet ?? 20);
       if (body.billingUnit === 'per_page' || body.billingUnit === 'per_copy') {
         settings.billingUnit = body.billingUnit;
       }
