@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
   <title>Self-Service Auto Print</title>
-  <link rel="stylesheet" href="/css/styles.css" />
+  <link rel="stylesheet" href="/css/styles.css?v=3" />
 </head>
 <body>
   <div class="app-shell">
@@ -463,16 +463,16 @@
           <div><strong>4.</strong> Tap <strong>I Have Paid</strong> below to submit for print!</div>
         </div>
 
-        <div style="margin-top:6px;">
+        <div id="upiIdRow" style="margin-top:6px;">
           <div class="upi-pill" id="upiIdPill">UPI: -</div>
           <button type="button" class="btn btn-outline btn-sm" id="btnCopyUpiId" style="margin-left:6px;">Copy UPI ID</button>
         </div>
 
-        <details style="margin-top:12px;width:100%;max-width:340px;text-align:center;">
-          <summary style="cursor:pointer;font-size:0.82rem;font-weight:700;color:var(--primary);">Show / Save QR Code (Backup)</summary>
-          <div class="qr-frame" id="upiQrFrame" style="margin:8px auto;"></div>
-          <button type="button" class="btn btn-outline btn-sm" id="btnSaveQr">Save QR Image</button>
-        </details>
+        <div id="upiQrBlock" style="margin-top:12px;width:100%;max-width:340px;text-align:center;">
+          <div style="font-size:0.78rem;font-weight:700;color:#475569;margin-bottom:6px;">Or Scan / Save This Shop QR:</div>
+          <div class="qr-frame" id="upiQrFrame" style="margin:6px auto;"></div>
+          <button type="button" class="btn btn-outline btn-sm" id="btnSaveQr" style="margin-top:6px;">Save QR Image</button>
+        </div>
 
         <div class="field" style="width:100%;max-width:340px;margin:14px auto 0;text-align:left;">
           <label for="utrInput" id="utrLabel">UTR / Transaction Reference (Optional)</label>
@@ -604,8 +604,8 @@
 
   <script src="/js/config.js"></script>
   <script src="/js/qrcode.js"></script>
-  <script src="/js/cropper.js"></script>
-  <script src="/js/passport-studio.js"></script>
-  <script src="/js/customer.js"></script>
+  <script src="/js/cropper.js?v=3"></script>
+  <script src="/js/passport-studio.js?v=3"></script>
+  <script src="/js/customer.js?v=4"></script>
 </body>
 </html>
