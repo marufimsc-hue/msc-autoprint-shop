@@ -711,6 +711,9 @@ async function dispatchJobPrint(job) {
       if (job.exactA4 || job.jobType === 'passport' || job.jobType === 'id_card') {
         psArgs.push('-ExactA4');
       }
+      if (page.type === 'pdf') {
+        psArgs.push('-FirstPageOnly');
+      }
       const res = await runPowerShellJson(psArgs, 60000);
       if (!res || !res.ok) {
         errors.push((res && res.error) || `Failed to print ${page.name}`);
@@ -1064,7 +1067,7 @@ async function handleApi(req, res, urlObj) {
         type: ext === '.pdf' ? 'pdf' : 'image',
         mime: ext === '.pdf' ? 'application/pdf' : (mime || 'image/jpeg'),
         size: buf.length,
-        pageCount: ext === '.pdf' ? declaredPages : 1
+        pageCount: 1 // Multi-page PDFs strictly print & bill Page 1 only
       });
       job.pageCount = job.pages.reduce((sum, p) => sum + (p.pageCount || 1), 0);
       const calc = calculateAmount(job.pageCount, job.copies, job.colorMode);
@@ -1145,7 +1148,9 @@ async function handleApi(req, res, urlObj) {
       const page = job.pages.find(p => p.id === filePagesMatch[1]);
       if (!page) return sendError(res, 404, 'File not found');
       const body = await readJsonBody(req);
-      page.pageCount = Math.max(1, Math.min(200, parseInt(body.pageCount, 10) || 1));
+      page.pageCount = page.type === 'pdf'
+        ? 1
+        : Math.max(1, Math.min(200, parseInt(body.pageCount, 10) || 1));
       job.pageCount = job.pages.reduce((sum, p) => sum + (p.pageCount || 1), 0);
       const calc = calculateAmount(job.pageCount, job.copies, job.colorMode);
       job.ratePerUnit = calc.rate;

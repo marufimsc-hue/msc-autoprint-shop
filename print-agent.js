@@ -194,6 +194,9 @@ async function processJob(job) {
       if (job.exactA4 || job.jobType === 'passport' || job.jobType === 'id_card') {
         psArgs.push('-ExactA4');
       }
+      if (page.type === 'pdf' || ext === '.pdf') {
+        psArgs.push('-FirstPageOnly');
+      }
       const res = await runPowerShell(psArgs);
       if (!res || !res.ok) {
         throw new Error((res && res.error) || `Failed to print ${page.name}`);
