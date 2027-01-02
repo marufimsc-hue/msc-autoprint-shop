@@ -629,7 +629,7 @@
 
     $('edgeSmoothRow').classList.toggle('hidden', !state.passport.bgRemoved);
     $('btnUndoBg').style.display = state.passport.bgRemoved ? 'inline-flex' : 'none';
-    $('btnRemoveBg').textContent = state.passport.bgRemoved ? 'Re-Remove BG' : 'Remove Background';
+    $('btnRemoveBg').textContent = state.passport.bgRemoved ? 'Re-Remove Background (AI)' : 'Remove Background (AI)';
     $('btnAutoAdjust').classList.toggle('btn-primary', state.passport.autoEnhanced);
     $('btnAutoAdjust').classList.toggle('btn-outline', !state.passport.autoEnhanced);
     $('btnAutoAdjust').textContent = state.passport.autoEnhanced ? 'Auto Adjust: ON' : 'Auto Adjust';
@@ -1415,15 +1415,24 @@
     $('btnAutoAdjust').addEventListener('click', toggleAutoAdjust);
 
     document.querySelectorAll('#bgSwatches .bg-swatch').forEach(sw => {
-      sw.addEventListener('click', () => {
+      sw.addEventListener('click', async () => {
         state.passport.bgColor = sw.dataset.color;
         syncPassportControlInputs();
         if (!state.passport.bgRemoved) {
-          showToast('Tap "Remove Background" first to apply this color!', 3000);
+          await runBackgroundRemoval();
           return;
         }
         renderPassportAll();
       });
+    });
+    $('bgCustomColor').addEventListener('change', async e => {
+      state.passport.bgColor = e.target.value;
+      syncPassportControlInputs();
+      if (!state.passport.bgRemoved) {
+        await runBackgroundRemoval();
+        return;
+      }
+      renderPassportAll();
     });
     $('bgCustomColor').addEventListener('input', e => {
       state.passport.bgColor = e.target.value;
