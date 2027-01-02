@@ -212,7 +212,7 @@ function getDefaultSettings() {
     autoDeleteFilesHours: 24,
     // Security
     adminPinHash: hashPin(initialPin),
-    agentKey: crypto.randomBytes(18).toString('hex'),
+    agentKey: String(process.env.AGENT_KEY || '').trim() || crypto.randomBytes(18).toString('hex'),
     // Cloud Firestore Sync
     firebase: {
       enabled: process.env.FIREBASE_ENABLED !== 'false',
@@ -248,7 +248,11 @@ function loadSettings() {
   }
   try {
     const raw = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8').replace(/^\uFEFF/, ''));
-    return { ...defaults, ...raw };
+    const merged = { ...defaults, ...raw };
+    if (process.env.AGENT_KEY && String(process.env.AGENT_KEY).trim()) {
+      merged.agentKey = String(process.env.AGENT_KEY).trim();
+    }
+    return merged;
   } catch (err) {
     console.error('Failed to read settings.json, restoring defaults:', err.message);
     writeJsonAtomic(SETTINGS_FILE, defaults);
@@ -833,7 +837,7 @@ function serveStaticFile(res, filePath) {
   const ext = path.extname(resolved).toLowerCase();
   res.writeHead(200, {
     'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-    'Cache-Control': ext === '.html' ? 'no-store' : 'public, max-age=300'
+    'Cache-Control': ['.html', '.js', '.css'].includes(ext) ? 'no-store' : 'public, max-age=300'
   });
   fs.createReadStream(resolved).pipe(res);
 }
@@ -1724,8 +1728,9 @@ async function handleApi(req, res, urlObj) {
 
     if (method === 'GET' && pathname === '/api/agent/next') {
       if (!wasOnline) broadcastSettings();
+      const hasRealPrinters = Array.isArray(settings.printers) && settings.printers.some(p => p && p.enabled !== false && !isPlaceholderPrinter(p.name));
       const job = jobs.find(j => j.status === 'queued_for_agent');
-      if (!job) return sendJson(res, 200, { ok: true, job: null });
+      if (!job) return sendJson(res, 200, { ok: true, job: null, needsPrinterSync: !hasRealPrinters });
       const resolvedDefault = resolveDefaultPrinterName();
       if (isPlaceholderPrinter(job.printer) && !isPlaceholderPrinter(resolvedDefault)) {
         job.printer = resolvedDefault;
@@ -1734,7 +1739,7 @@ async function handleApi(req, res, urlObj) {
       job.printMessage = 'Picked up by Shop Print Agent...';
       saveJobs();
       broadcastJob(job);
-      return sendJson(res, 200, { ok: true, job: sanitizeJobForAdmin(job) });
+      return sendJson(res, 200, { ok: true, job: sanitizeJobForAdmin(job), needsPrinterSync: !hasRealPrinters });
     }
 
     if (method === 'POST' && pathname === '/api/agent/printers') {
@@ -1853,7 +1858,7 @@ function startup() {
                 webhookPassword: (remote.phonepe && remote.phonepe.webhookPassword) || (localPhonePe && localPhonePe.webhookPassword) || ''
               },
               adminPinHash: remote.adminPinHash || localPin,
-              agentKey: remote.agentKey || localAgent
+              agentKey: (process.env.AGENT_KEY && String(process.env.AGENT_KEY).trim()) || remote.agentKey || localAgent
             };
             phonepe.configure(settings.phonepe || {});
             writeJsonAtomic(SETTINGS_FILE, settings);

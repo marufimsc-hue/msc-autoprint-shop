@@ -18,6 +18,8 @@ services:
       # Set these securely in the Render dashboard:
       - key: INITIAL_ADMIN_PIN
         sync: false
+      - key: AGENT_KEY
+        sync: false
       - key: ALLOWED_ORIGINS
         sync: false
       - key: PUBLIC_BASE_URL
