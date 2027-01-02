@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
   <title>Self-Service Auto Print</title>
-  <link rel="stylesheet" href="/css/styles.css?v=3" />
+  <link rel="stylesheet" href="/css/styles.css?v=4" />
 </head>
 <body>
   <div class="app-shell">
@@ -143,6 +143,8 @@
             </div>
             <div class="id-slot-btns hidden" id="idFrontEditRow">
               <button type="button" class="btn btn-outline btn-sm" id="btnIdFrontCrop">Crop Again</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btnIdFrontAuto">✨ Auto Adjust</button>
+              <button type="button" class="btn btn-outline btn-sm hidden" id="btnIdFrontUndo">↩ Undo</button>
               <button type="button" class="btn btn-soft-danger btn-sm" id="btnIdFrontRemove">Remove</button>
             </div>
             <input type="file" id="idFrontFileInput" accept="image/jpeg,image/png,image/webp" class="hidden" />
@@ -162,6 +164,8 @@
             </div>
             <div class="id-slot-btns hidden" id="idBackEditRow">
               <button type="button" class="btn btn-outline btn-sm" id="btnIdBackCrop">Crop Again</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btnIdBackAuto">✨ Auto Adjust</button>
+              <button type="button" class="btn btn-outline btn-sm hidden" id="btnIdBackUndo">↩ Undo</button>
               <button type="button" class="btn btn-soft-danger btn-sm" id="btnIdBackRemove">Remove</button>
             </div>
             <input type="file" id="idBackFileInput" accept="image/jpeg,image/png,image/webp" class="hidden" />
@@ -587,6 +591,8 @@
         <div class="chip-group">
           <button type="button" class="btn btn-outline btn-sm" id="btnRotateLeft">↶ Rotate Left</button>
           <button type="button" class="btn btn-outline btn-sm" id="btnRotateRight">↷ Rotate Right</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btnCropAutoAdjust">✨ Auto Adjust</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btnCropUndo" disabled>↩ Undo</button>
           <button type="button" class="btn btn-outline btn-sm" id="btnResetCrop">Reset</button>
         </div>
 
@@ -619,8 +625,8 @@
 
   <script src="/js/config.js"></script>
   <script src="/js/qrcode.js"></script>
-  <script src="/js/cropper.js?v=3"></script>
+  <script src="/js/cropper.js?v=4"></script>
   <script src="/js/passport-studio.js?v=3"></script>
-  <script src="/js/customer.js?v=6"></script>
+  <script src="/js/customer.js?v=7"></script>
 </body>
 </html>

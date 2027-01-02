@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Admin Panel — Auto Print System</title>
-  <link rel="stylesheet" href="/css/styles.css" />
+  <link rel="stylesheet" href="/css/styles.css?v=4" />
 </head>
 <body>
   <!-- LOGIN VIEW -->
@@ -113,10 +113,10 @@
 
     <!-- TAB 1: PRINT QUEUE -->
     <section id="tab-queue" class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
         <div>
           <h2 class="card-title" style="margin:0;">Print Jobs Queue</h2>
-          <div style="font-size:0.84rem;color:var(--text-muted);">Allow, deny, preview, or reprint incoming customer jobs in real time.</div>
+          <div style="font-size:0.84rem;color:var(--text-muted);">Allow, deny, preview, edit, or reprint incoming customer jobs in real time.</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
           <div class="chip-group" id="queueFilters">
@@ -128,6 +128,19 @@
           </div>
           <button type="button" class="btn btn-outline btn-sm" id="btnRefreshJobs">Refresh</button>
         </div>
+      </div>
+
+      <!-- Token Number Search Bar -->
+      <div class="queue-search-bar">
+        <div class="queue-search-wrap">
+          <svg class="queue-search-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input type="search" id="queueSearchInput" class="input queue-search-input" placeholder="Search token number (e.g. 1005, PRT-1005, CASH-1234)..." autocomplete="off" />
+          <button type="button" id="btnClearQueueSearch" class="queue-search-clear hidden" aria-label="Clear search">✕</button>
+        </div>
+        <span id="queueSearchCount" class="badge badge-blue hidden">0 found</span>
       </div>
 
       <div id="photoPaperAlertBanner" class="photo-paper-banner hidden">
@@ -464,14 +477,155 @@
     </section>
   </div>
 
-  <!-- Image Preview Lightbox -->
-  <div id="previewModal" class="modal-overlay hidden">
-    <div class="modal-card" style="max-width:760px;">
-      <div class="modal-header">
-        <strong id="previewTitle">Document Preview</strong>
-        <button type="button" class="btn btn-outline btn-sm" id="btnClosePreview">Close</button>
+  <!-- Full-Screen Actual-Size Print Preview & Editor Studio -->
+  <div id="previewModal" class="modal-overlay hidden preview-studio-overlay" role="dialog" aria-modal="true" aria-labelledby="previewTitle">
+    <div class="preview-studio-shell">
+      <div class="preview-studio-header">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;">
+          <strong id="previewTitle" style="font-size:1.05rem;">Print Preview</strong>
+          <span id="previewTypeBadge" class="badge badge-blue">A4</span>
+          <span id="previewSizeLabel" style="font-size:0.78rem;color:#64748b;font-weight:700;">210 × 297 mm</span>
+        </div>
+
+        <div class="preview-zoom-bar">
+          <button type="button" class="chip active" id="btnPvFit">Fit Screen</button>
+          <button type="button" class="chip" id="btnPvActual">Actual Size (1:1)</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btnPvZoomOut" style="min-height:30px;padding:4px 9px;">−</button>
+          <span id="pvZoomReadout" style="font-size:0.78rem;font-weight:800;min-width:44px;text-align:center;">Fit</span>
+          <button type="button" class="btn btn-outline btn-sm" id="btnPvZoomIn" style="min-height:30px;padding:4px 9px;">+</button>
+        </div>
+
+        <button type="button" class="btn btn-outline btn-sm" id="btnClosePreview">Close ✕</button>
       </div>
-      <div id="previewBody" style="background:#0f172a;border-radius:12px;padding:12px;text-align:center;max-height:76vh;overflow:auto;"></div>
+
+      <div id="pvPagesStrip" class="pv-pages-strip hidden"></div>
+
+      <div class="preview-studio-body">
+        <!-- Main Scrollable A4 Sheet Stage -->
+        <div id="previewStage" class="preview-studio-stage">
+          <div id="pvSheetWrapper" class="pv-sheet-wrapper">
+            <div id="pvSheetFrame" class="pv-sheet-frame">
+              <canvas id="pvCanvas" class="pv-canvas"></canvas>
+              <div id="pvMarginGuide" class="pv-margin-guide"></div>
+              <div id="pvPdfContainer" class="pv-pdf-container hidden"></div>
+            </div>
+            <div id="pvSheetCaption" class="pv-sheet-caption">A4 Sheet (210 × 297 mm) • Dashed line = Margin</div>
+          </div>
+        </div>
+
+        <!-- Right Editing & Print Control Sidebar -->
+        <aside class="preview-studio-sidebar">
+          <div id="pvImageToolsBox" class="studio-box">
+            <div class="studio-box-title">
+              <span>Edit Image</span>
+              <span id="pvDirtyBadge" class="badge badge-amber hidden" style="font-size:0.64rem;">Unsaved</span>
+            </div>
+
+            <div class="pv-tool-grid">
+              <button type="button" class="btn btn-outline btn-sm" id="btnPvRotLeft">↶ Rotate L</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btnPvRotRight">↷ Rotate R</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btnPvCropToggle">✂ Crop</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btnPvAutoAdjust">✨ Auto Adjust</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btnPvUndo" disabled>↩ Undo</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btnPvReset">Reset</button>
+            </div>
+
+            <div id="pvCropActions" class="pv-crop-actions hidden">
+              <span style="font-size:0.75rem;color:#0369a1;font-weight:700;">Drag corners on preview</span>
+              <div style="display:flex;gap:6px;margin-top:6px;">
+                <button type="button" class="btn btn-success btn-sm" id="btnPvApplyCrop" style="flex:1;">Apply Crop</button>
+                <button type="button" class="btn btn-outline btn-sm" id="btnPvCancelCrop">Cancel</button>
+              </div>
+            </div>
+
+            <div style="margin-top:10px;">
+              <div class="slider-row">
+                <label for="pvBrightness">Brightness</label>
+                <input type="range" id="pvBrightness" min="-45" max="45" value="0" />
+                <span id="pvValBrightness">0</span>
+              </div>
+              <div class="slider-row">
+                <label for="pvContrast">Contrast</label>
+                <input type="range" id="pvContrast" min="-45" max="45" value="0" />
+                <span id="pvValContrast">0</span>
+              </div>
+              <div class="slider-row" style="margin-bottom:0;">
+                <label for="pvScale">Content %</label>
+                <input type="range" id="pvScale" min="65" max="105" value="100" />
+                <span id="pvValScale">100%</span>
+              </div>
+            </div>
+
+            <button type="button" class="btn btn-primary btn-sm btn-block" id="btnPvSaveImage" style="margin-top:10px;" disabled>
+              Save Image Edits
+            </button>
+          </div>
+
+          <div class="studio-box">
+            <div class="studio-box-title">
+              <span>Paper &amp; Print Settings</span>
+            </div>
+
+            <div class="field" style="margin-bottom:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                <label for="pvMarginMm" style="margin:0;font-size:0.78rem;">Print Margin (mm)</label>
+                <span id="pvMarginVal" style="font-size:0.78rem;font-weight:800;color:var(--primary-dark);">9 mm</span>
+              </div>
+              <input type="range" id="pvMarginMm" min="0" max="25" step="1" value="9" style="width:100%;" />
+              <div style="display:flex;gap:4px;margin-top:5px;">
+                <button type="button" class="chip" data-pv-margin="0" style="padding:2px 8px;font-size:0.7rem;">0mm</button>
+                <button type="button" class="chip" data-pv-margin="5" style="padding:2px 8px;font-size:0.7rem;">5mm</button>
+                <button type="button" class="chip" data-pv-margin="9" style="padding:2px 8px;font-size:0.7rem;">9mm</button>
+                <button type="button" class="chip" data-pv-margin="12" style="padding:2px 8px;font-size:0.7rem;">12mm</button>
+              </div>
+            </div>
+
+            <div class="field" style="margin-bottom:10px;">
+              <label for="pvPrinter" style="font-size:0.78rem;">Printer</label>
+              <select id="pvPrinter" class="select" style="padding:7px 10px;font-size:0.84rem;"></select>
+            </div>
+
+            <div class="field" style="margin-bottom:10px;">
+              <label for="pvPaperType" style="font-size:0.78rem;">Paper Type</label>
+              <select id="pvPaperType" class="select" style="padding:7px 10px;font-size:0.84rem;">
+                <option value="plain">Plain A4 Paper</option>
+                <option value="photo_glossy">Glossy Photo Paper</option>
+                <option value="photo_matte">Matte Photo Paper</option>
+                <option value="photo_heavy">Premium / Heavy Photo Paper</option>
+              </select>
+            </div>
+
+            <div class="grid-2" style="gap:8px;">
+              <div class="field" style="margin-bottom:8px;">
+                <label for="pvQuality" style="font-size:0.78rem;">Quality</label>
+                <select id="pvQuality" class="select" style="padding:7px 8px;font-size:0.82rem;">
+                  <option value="standard">Standard</option>
+                  <option value="high">High (Photo)</option>
+                </select>
+              </div>
+              <div class="field" style="margin-bottom:8px;">
+                <label for="pvColorMode" style="font-size:0.78rem;">Color</label>
+                <select id="pvColorMode" class="select" style="padding:7px 8px;font-size:0.82rem;">
+                  <option value="bw">B&amp;W</option>
+                  <option value="color">Color</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field" style="margin-bottom:10px;">
+              <label for="pvCopies" style="font-size:0.78rem;">Copies</label>
+              <input type="number" id="pvCopies" class="input" min="1" max="500" value="1" style="padding:7px 10px;font-size:0.86rem;" />
+            </div>
+
+            <button type="button" class="btn btn-outline btn-sm btn-block" id="btnPvSaveSettings" style="margin-bottom:8px;">
+              Save Settings Only
+            </button>
+            <button type="button" class="btn btn-success btn-block" id="btnPvSaveAndPrint">
+              Save &amp; Allow Print
+            </button>
+          </div>
+        </aside>
+      </div>
     </div>
   </div>
 
@@ -479,6 +633,6 @@
 
   <script src="/js/config.js"></script>
   <script src="/js/qrcode.js"></script>
-  <script src="/js/admin.js"></script>
+  <script src="/js/admin.js?v=5"></script>
 </body>
 </html>
