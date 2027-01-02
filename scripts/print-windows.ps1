@@ -9,13 +9,28 @@ param(
     [ValidateSet("bw", "color")]
     [string]$ColorMode = "bw",
     [switch]$ExactA4,
-    [switch]$FirstPageOnly
+    [switch]$FirstPageOnly,
+    [string]$PaperType = "plain",
+    [string]$PrintQuality = "standard",
+    [double]$MarginMm = -1,
+    [string]$ResultFile = ""
 )
 
 $ErrorActionPreference = "Stop"
 
 function Write-JsonResult($obj) {
-    $obj | ConvertTo-Json -Depth 6 -Compress
+    $json = $obj | ConvertTo-Json -Depth 6 -Compress
+    if ($ResultFile) {
+        try {
+            [IO.File]::WriteAllText($ResultFile, $json, (New-Object System.Text.UTF8Encoding $false))
+        } catch {}
+    }
+    try {
+        [Console]::Out.WriteLine($json)
+        [Console]::Out.Flush()
+    } catch {
+        Write-Output $json
+    }
 }
 
 function Get-InstalledPrinterList {
@@ -106,7 +121,10 @@ function Print-ImageSilent {
         [string]$TargetPrinter,
         [int]$NumCopies,
         [bool]$UseColor,
-        [bool]$UseExactA4 = $false
+        [bool]$UseExactA4 = $false,
+        [string]$PaperType = "plain",
+        [string]$PrintQuality = "standard",
+        [double]$MarginMm = -1
     )
 
     Add-Type -AssemblyName System.Drawing
@@ -120,35 +138,103 @@ function Print-ImageSilent {
         }
         $doc.PrinterSettings.Copies = [int16]([Math]::Max(1, [Math]::Min(500, $NumCopies)))
         $doc.DefaultPageSettings.Color = $UseColor
+        $doc.OriginAtMargins = $false
+
+        # Always select A4 paper size when supported so Letter/A4 mismatch never clips content
+        foreach ($ps in $doc.PrinterSettings.PaperSizes) {
+            if ($ps.Kind -eq [System.Drawing.Printing.PaperKind]::A4) {
+                try { $doc.DefaultPageSettings.PaperSize = $ps } catch {}
+                break
+            }
+        }
+
         if ($UseExactA4) {
             $doc.DefaultPageSettings.Landscape = $false
-            $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
-            foreach ($ps in $doc.PrinterSettings.PaperSizes) {
-                if ($ps.Kind -eq [System.Drawing.Printing.PaperKind]::A4) {
-                    $doc.DefaultPageSettings.PaperSize = $ps
-                    break
-                }
-            }
         } else {
             $doc.DefaultPageSettings.Landscape = ($img.Width -gt $img.Height)
-            $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(25, 25, 25, 25)
         }
+
+        # Apply high-quality & photo paper source preference when admin selects Photo Paper
+        $isPhotoPaper = $PaperType -in @("photo_glossy", "photo_matte", "photo_heavy")
+        if ($isPhotoPaper -or $PrintQuality -eq "high") {
+            try {
+                $highRes = $null
+                $bestDpi = 0
+                foreach ($res in $doc.PrinterSettings.PrinterResolutions) {
+                    if ($res.Kind -eq [System.Drawing.Printing.PrinterResolutionKind]::High) {
+                        $highRes = $res
+                        break
+                    }
+                    if ($res.X -gt $bestDpi) {
+                        $bestDpi = $res.X
+                        $highRes = $res
+                    }
+                }
+                if ($highRes) {
+                    $doc.DefaultPageSettings.PrinterResolution = $highRes
+                }
+            } catch {}
+        }
+        if ($isPhotoPaper) {
+            try {
+                foreach ($src in $doc.PrinterSettings.PaperSources) {
+                    if ($src.SourceName -match 'Photo|Glossy|Rear') {
+                        $doc.DefaultPageSettings.PaperSource = $src
+                        break
+                    }
+                }
+            } catch {}
+        }
+
+        # Effective symmetric margin from physical paper edge (in 1/100 inch).
+        # Default: 9mm (~0.35 in) for A4 docs, 0mm (clamped to HardMargin) for ExactA4 Passport/ID sheets.
+        $effectiveMm = if ($MarginMm -ge 0) { $MarginMm } elseif ($UseExactA4) { 0.0 } else { 9.0 }
+        $targetM = [Math]::Max(0.0, ($effectiveMm / 25.4) * 100.0)
+        $mInt = [int][Math]::Round($targetM)
+        $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins($mInt, $mInt, $mInt, $mInt)
         $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
 
         $doc.add_PrintPage({
             param($sender, $e)
-            $bounds = if ($UseExactA4) { $e.PageBounds } else { $e.MarginBounds }
+            # Graphics origin (0,0) is at (HardMarginX, HardMarginY) when OriginAtMargins = $false.
+            # Compute target rect in physical page coordinates, then offset by HardMargin so nothing clips!
+            $hardX = [double]$e.PageSettings.HardMarginX
+            $hardY = [double]$e.PageSettings.HardMarginY
+            $pageW = [double]$e.PageBounds.Width
+            $pageH = [double]$e.PageBounds.Height
+            $clipW = [double]$e.Graphics.VisibleClipBounds.Width
+            $clipH = [double]$e.Graphics.VisibleClipBounds.Height
+            if ($clipW -le 0 -or $clipW -gt $pageW) { $clipW = [Math]::Max(100.0, $pageW - 2.0 * $hardX) }
+            if ($clipH -le 0 -or $clipH -gt $pageH) { $clipH = [Math]::Max(100.0, $pageH - 2.0 * $hardY) }
+
+            $rightHard = [Math]::Max(0.0, $pageW - $hardX - $clipW)
+            $bottomHard = [Math]::Max(0.0, $pageH - $hardY - $clipH)
+
+            $leftPhys = [Math]::Max($hardX, $targetM)
+            $topPhys = [Math]::Max($hardY, $targetM)
+            $rightPhys = [Math]::Max($rightHard, $targetM)
+            $bottomPhys = [Math]::Max($bottomHard, $targetM)
+
+            $availW = [Math]::Max(50.0, $pageW - $leftPhys - $rightPhys)
+            $availH = [Math]::Max(50.0, $pageH - $topPhys - $bottomPhys)
+
             $imgW = [double]$img.Width
             $imgH = [double]$img.Height
-            $ratio = [Math]::Min($bounds.Width / $imgW, $bounds.Height / $imgH)
-            $drawW = [int]([Math]::Round($imgW * $ratio))
-            $drawH = [int]([Math]::Round($imgH * $ratio))
-            $posX = [int]($bounds.Left + ($bounds.Width - $drawW) / 2)
-            $posY = [int]($bounds.Top + ($bounds.Height - $drawH) / 2)
+            $ratio = [Math]::Min($availW / $imgW, $availH / $imgH)
+            $drawW = $imgW * $ratio
+            $drawH = $imgH * $ratio
+
+            $posX = ($leftPhys - $hardX) + ($availW - $drawW) / 2.0
+            $posY = ($topPhys - $hardY) + ($availH - $drawH) / 2.0
+
+            if ($posX -lt 0) { $posX = 0 }
+            if ($posY -lt 0) { $posY = 0 }
+            if ($posX + $drawW -gt $clipW) { $drawW = $clipW - $posX }
+            if ($posY + $drawH -gt $clipH) { $drawH = $clipH - $posY }
 
             $e.Graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
             $e.Graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
-            $e.Graphics.DrawImage($img, $posX, $posY, $drawW, $drawH)
+            $e.Graphics.DrawImage($img, [float]$posX, [float]$posY, [float]$drawW, [float]$drawH)
             $e.HasMorePages = $false
         })
 
@@ -172,9 +258,9 @@ function Print-PdfSilent {
     if ($sumatra) {
         $colorFlag = if ($UseColor) { "color" } else { "monochrome" }
         $settings = if ($UseFirstPageOnly) {
-            "1-1,${NumCopies}x,${colorFlag},fit"
+            "1-1,${NumCopies}x,${colorFlag},paper=A4,fit"
         } else {
-            "${NumCopies}x,${colorFlag},fit"
+            "${NumCopies}x,${colorFlag},paper=A4,fit"
         }
         $proc = Start-Process -FilePath $sumatra `
             -ArgumentList @("-print-to", "`"$TargetPrinter`"", "-print-settings", $settings, "-silent", "`"$PathToFile`"") `
@@ -217,13 +303,14 @@ try {
             if ($ext -eq ".webp") {
                 throw "WebP direct printing is not supported by .NET Framework GDI+. Please upload JPG/PNG (the browser cropper automatically exports JPG/PNG)."
             }
-            Print-ImageSilent -PathToFile $FilePath -TargetPrinter $PrinterName -NumCopies $safeCopies -UseColor $useColor -UseExactA4 $ExactA4.IsPresent
+            Print-ImageSilent -PathToFile $FilePath -TargetPrinter $PrinterName -NumCopies $safeCopies -UseColor $useColor -UseExactA4 $ExactA4.IsPresent -PaperType $PaperType -PrintQuality $PrintQuality -MarginMm $MarginMm
             Write-JsonResult ([PSCustomObject]@{
-                ok      = $true
-                method  = "gdi_image"
-                printer = $PrinterName
-                copies  = $safeCopies
-                color   = $useColor
+                ok        = $true
+                method    = "gdi_image"
+                printer   = $PrinterName
+                copies    = $safeCopies
+                color     = $useColor
+                paperType = $PaperType
             })
             exit 0
         }
