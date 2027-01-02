@@ -1104,19 +1104,29 @@
 
     if ($('upiSection')) $('upiSection').classList.add('hidden');
     const hasUpi = Boolean(cfg.upiId && cfg.upiId.trim());
+    if ($('upiAppLaunchBlock')) $('upiAppLaunchBlock').classList.toggle('hidden', !hasUpi);
     if ($('upiIdRow')) $('upiIdRow').classList.toggle('hidden', !hasUpi);
     if ($('upiQrBlock')) $('upiQrBlock').classList.toggle('hidden', !hasUpi);
     if (hasUpi) {
       $('upiMissingNotice').classList.add('hidden');
       const pa = encodeURIComponent(cfg.upiId.trim());
       const pn = encodeURIComponent((cfg.upiPayeeName || cfg.shopName || 'Print Shop').slice(0, 40));
-      const upiUrl = `upi://pay?pa=${pa}&pn=${pn}&cu=INR`;
+      const upiQuery = `pa=${pa}&pn=${pn}&cu=INR`;
+      const upiUrl = `upi://pay?${upiQuery}`;
       state.currentUpiUrl = upiUrl;
+
+      // Wire 1-tap same-phone UPI app launchers (no 2nd phone needed!)
+      if ($('upiDeepLink')) $('upiDeepLink').href = upiUrl;
+      if ($('linkPhonePe')) $('linkPhonePe').href = `phonepe://pay?${upiQuery}`;
+      if ($('linkGPay')) $('linkGPay').href = `tez://upi/pay?${upiQuery}`;
+      if ($('linkPaytm')) $('linkPaytm').href = `paytmmp://pay?${upiQuery}`;
+      if ($('linkBhim')) $('linkBhim').href = `bhim://pay?${upiQuery}`;
+
       $('upiIdPill').textContent = `UPI ID: ${cfg.upiId.trim()}`;
       $('utrLabel').textContent = cfg.requireUtrForUpi
         ? 'UTR / Transaction Reference (Required for Online)'
         : 'UTR / Transaction Reference (Optional)';
-      window.OfflineQR.renderToElement($('upiQrFrame'), upiUrl, 210);
+      window.OfflineQR.renderToElement($('upiQrFrame'), upiUrl, 190);
     } else if (ppEnabled) {
       $('upiMissingNotice').classList.add('hidden');
     } else {
