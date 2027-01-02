@@ -456,11 +456,20 @@
           <div id="manualPayAmount" style="font-size:1.9rem;font-weight:900;color:#4c1d95;margin-top:2px;">₹5</div>
         </div>
 
-        <div style="text-align:left;max-width:340px;margin:0 auto 12px;font-size:0.88rem;line-height:1.6;color:#1e293b;background:#fff;border:1px solid var(--border);border-radius:12px;padding:12px 14px;">
-          <div><strong>1.</strong> Open <strong>PhonePe, GPay, or Paytm</strong> on your phone.</div>
-          <div><strong>2.</strong> Scan the <strong>original QR code on the shop counter</strong>.</div>
-          <div><strong>3.</strong> Enter the amount above and complete payment.</div>
-          <div><strong>4.</strong> Tap <strong>I Have Paid</strong> below to submit for print!</div>
+        <!-- 1-Tap Direct UPI App Launchers (Pay on SAME phone — no 2nd phone needed!) -->
+        <div id="upiAppLaunchBlock" style="width:100%;max-width:340px;margin:0 auto 12px;">
+          <div style="font-size:0.8rem;font-weight:800;color:#4c1d95;margin-bottom:8px;">
+            Tap below to open your UPI App on this phone:
+          </div>
+          <a id="upiDeepLink" href="#" class="btn btn-block" style="background:#5f259f;color:#fff;margin-bottom:8px;text-decoration:none;">
+            Open Any UPI App &amp; Pay
+          </a>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <a id="linkPhonePe" href="#" class="btn btn-outline btn-sm" style="border-color:#5f259f;color:#5b21b6;text-decoration:none;">PhonePe</a>
+            <a id="linkGPay" href="#" class="btn btn-outline btn-sm" style="border-color:#1a73e8;color:#1d4ed8;text-decoration:none;">Google Pay</a>
+            <a id="linkPaytm" href="#" class="btn btn-outline btn-sm" style="border-color:#00baf2;color:#0369a1;text-decoration:none;">Paytm</a>
+            <a id="linkBhim" href="#" class="btn btn-outline btn-sm" style="border-color:#ea580c;color:#c2410c;text-decoration:none;">BHIM</a>
+          </div>
         </div>
 
         <div id="upiIdRow" style="margin-top:6px;">
@@ -468,10 +477,16 @@
           <button type="button" class="btn btn-outline btn-sm" id="btnCopyUpiId" style="margin-left:6px;">Copy UPI ID</button>
         </div>
 
+        <div style="text-align:left;max-width:340px;margin:12px auto 0;font-size:0.84rem;line-height:1.55;color:#1e293b;background:#fff;border:1px solid var(--border);border-radius:12px;padding:10px 12px;">
+          <div><strong>1.</strong> Tap your UPI app button above (or save QR below &amp; pick from Gallery in your UPI app).</div>
+          <div><strong>2.</strong> Type the amount shown above and pay.</div>
+          <div><strong>3.</strong> Come back and tap <strong>I Have Paid</strong> below!</div>
+        </div>
+
         <div id="upiQrBlock" style="margin-top:12px;width:100%;max-width:340px;text-align:center;">
-          <div style="font-size:0.78rem;font-weight:700;color:#475569;margin-bottom:6px;">Or Scan / Save This Shop QR:</div>
+          <div style="font-size:0.78rem;font-weight:700;color:#475569;margin-bottom:6px;">Backup: Save QR for Gallery Scan (or 2nd Phone)</div>
           <div class="qr-frame" id="upiQrFrame" style="margin:6px auto;"></div>
-          <button type="button" class="btn btn-outline btn-sm" id="btnSaveQr" style="margin-top:6px;">Save QR Image</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btnSaveQr" style="margin-top:6px;">Save QR Image (Scan from Gallery)</button>
         </div>
 
         <div class="field" style="width:100%;max-width:340px;margin:14px auto 0;text-align:left;">
@@ -606,6 +621,6 @@
   <script src="/js/qrcode.js"></script>
   <script src="/js/cropper.js?v=3"></script>
   <script src="/js/passport-studio.js?v=3"></script>
-  <script src="/js/customer.js?v=4"></script>
+  <script src="/js/customer.js?v=5"></script>
 </body>
 </html>
