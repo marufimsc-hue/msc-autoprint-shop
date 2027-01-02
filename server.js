@@ -191,7 +191,8 @@ function getDefaultSettings() {
     // Pricing
     rateBW: 5,
     rateColor: 10,
-    ratePassportPerSet: 20, // Price per 6 passport-size photos on portrait A4
+    ratePassportPerSet: 20, // Price for 6 passport-size photos on portrait A4
+    ratePassportSet12: 30,  // Discounted price for 12 (6+6) passport-size photos (₹10 discount)
     billingUnit: 'per_page', // 'per_page' (pages * copies * rate) or 'per_copy' (copies * rate)
     defaultColorMode: 'bw', // 'bw' | 'color'
     defaultCopies: 1,
@@ -399,6 +400,7 @@ function publicSettings(req) {
     rateBW: Number(settings.rateBW),
     rateColor: Number(settings.rateColor),
     ratePassportPerSet: Number(settings.ratePassportPerSet ?? 20),
+    ratePassportSet12: Number(settings.ratePassportSet12 ?? 30),
     billingUnit: settings.billingUnit,
     defaultColorMode: settings.defaultColorMode,
     defaultCopies: Number(settings.defaultCopies) || 1,
@@ -551,6 +553,7 @@ function broadcastSettings() {
     rateBW: settings.rateBW,
     rateColor: settings.rateColor,
     ratePassportPerSet: Number(settings.ratePassportPerSet ?? 20),
+    ratePassportSet12: Number(settings.ratePassportSet12 ?? 30),
     defaultPrinter: resolveDefaultPrinterName(),
     printers: settings.printers,
     agentStatus: getAgentStatus()
@@ -1197,13 +1200,16 @@ async function handleApi(req, res, urlObj) {
       job.pageCount = job.pages.reduce((sum, p) => sum + (p.pageCount || 1), 0);
 
       if (jobType === 'passport') {
-        const sets = Math.max(1, Math.min(6, parseInt(body.passportSets, 10) || 1));
-        const ratePerSet = Number(settings.ratePassportPerSet ?? 20);
+        // Maximum 2 sets (6 + 6 = 12 photos) on Portrait A4
+        const sets = Math.max(1, Math.min(2, parseInt(body.passportSets, 10) || 1));
+        const rate6 = Number(settings.ratePassportPerSet ?? 20);
+        const rate12 = Number(settings.ratePassportSet12 ?? 30);
+        const sheetPrice = sets >= 2 ? rate12 : rate6;
         job.passportSets = sets;
         job.photoCount = sets * 6;
-        job.ratePerUnit = ratePerSet;
-        job.billingUnit = 'per_set_6';
-        job.totalAmount = Math.round(sets * ratePerSet * copies * 100) / 100;
+        job.ratePerUnit = sheetPrice;
+        job.billingUnit = sets >= 2 ? 'per_set_12' : 'per_set_6';
+        job.totalAmount = Math.round(sheetPrice * copies * 100) / 100;
       } else {
         job.passportSets = 0;
         job.photoCount = 0;
@@ -1536,6 +1542,7 @@ async function handleApi(req, res, urlObj) {
       if (body.rateBW !== undefined) settings.rateBW = num(body.rateBW, 0, 10000, settings.rateBW);
       if (body.rateColor !== undefined) settings.rateColor = num(body.rateColor, 0, 10000, settings.rateColor);
       if (body.ratePassportPerSet !== undefined) settings.ratePassportPerSet = num(body.ratePassportPerSet, 0, 10000, settings.ratePassportPerSet ?? 20);
+      if (body.ratePassportSet12 !== undefined) settings.ratePassportSet12 = num(body.ratePassportSet12, 0, 10000, settings.ratePassportSet12 ?? 30);
       if (body.billingUnit === 'per_page' || body.billingUnit === 'per_copy') {
         settings.billingUnit = body.billingUnit;
       }
