@@ -15,6 +15,7 @@
     sse: null,
     pollTimer: null,
     currentUpiUrl: '',
+    pageOriginals: new Map(), // pageId -> { blob, isBw }
 
     // ID Card state
     idCard: {
@@ -971,6 +972,7 @@
           body: blob
         });
         state.job = res.job;
+        state.pageOriginals.delete(state.editingPageId);
         closeCropper();
         renderFiles();
         showToast('Crop & rotation saved!');
@@ -1021,6 +1023,80 @@
   // -------------------------------------------------------------------------
   // Step 2 -> Step 3 (Save print settings & show payment QR)
   // -------------------------------------------------------------------------
+  async function convertBlobToGrayscaleJpeg(srcBlob) {
+    const url = URL.createObjectURL(srcBlob);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Could not decode image for B&W conversion'));
+        el.src = url;
+      });
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0);
+      const imgData = ctx.getImageData(0, 0, c.width, c.height);
+      const d = imgData.data;
+      // True luminance grayscale with gentle Xerox contrast lift for crisp B&W output
+      for (let i = 0; i < d.length; i += 4) {
+        let g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        g = (g - 128) * 1.12 + 128;
+        g = g < 0 ? 0 : (g > 255 ? 255 : g);
+        d[i] = g;
+        d[i + 1] = g;
+        d[i + 2] = g;
+        d[i + 3] = 255;
+      }
+      ctx.putImageData(imgData, 0, 0);
+      return await new Promise((resolve, reject) => {
+        c.toBlob(b => (b ? resolve(b) : reject(new Error('Grayscale export failed'))), 'image/jpeg', 0.93);
+      });
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async function syncPagesColorModeForPrint(colorMode) {
+    if (!state.job || !Array.isArray(state.job.pages)) return;
+    const wantBw = colorMode === 'bw' && state.serviceType !== 'passport';
+    for (const p of state.job.pages) {
+      if (p.type !== 'image') continue;
+      let rec = state.pageOriginals.get(p.id);
+      if (wantBw) {
+        if (!rec) {
+          const resp = await fetch(window.apiUrl(p.previewUrl) + '&v=' + Date.now());
+          if (!resp.ok) continue;
+          const origBlob = await resp.blob();
+          rec = { blob: origBlob, isBw: false, size: p.size };
+          state.pageOriginals.set(p.id, rec);
+        }
+        if (!rec.isBw) {
+          const bwBlob = await convertBlobToGrayscaleJpeg(rec.blob);
+          const up = await api(`/api/jobs/${state.job.id}/files/${p.id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'image/jpeg' },
+            body: bwBlob
+          });
+          state.job = up.job;
+          rec.isBw = true;
+        }
+      } else if (rec && rec.isBw && rec.blob) {
+        // Customer switched back from B&W -> Color: restore original color image!
+        const up = await api(`/api/jobs/${state.job.id}/files/${p.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': rec.blob.type || 'image/jpeg' },
+          body: rec.blob
+        });
+        state.job = up.job;
+        rec.isBw = false;
+      }
+    }
+  }
+
   async function proceedToPayment() {
     if (!state.job || !state.job.pages.length) {
       return showError('Please upload at least one document.');
@@ -1030,12 +1106,16 @@
 
     const btn = $('btnToStep3');
     btn.disabled = true;
-    btn.textContent = 'Preparing...';
+    const effectiveMode = state.serviceType === 'passport' ? 'color' : state.selectedMode;
+    btn.textContent = effectiveMode === 'bw' ? 'Preparing B&W Print...' : 'Preparing...';
     try {
+      // Ensure true Grayscale pixels when B&W is chosen (guarantees B&W even on fallback Windows printers!)
+      await syncPagesColorModeForPrint(effectiveMode);
+
       const payload = {
         jobType: state.serviceType || 'a4',
         printer: $('printerSelect').value,
-        colorMode: state.serviceType === 'passport' ? 'color' : state.selectedMode,
+        colorMode: effectiveMode,
         copies,
         customerNote: $('customerNote').value.trim()
       };
@@ -1404,6 +1484,7 @@
     cleanupSubscription();
     state.job = null;
     state.accessToken = '';
+    state.pageOriginals.clear();
     $('fileList').innerHTML = '';
     $('btnToStep2').disabled = true;
     $('customerNote').value = '';
