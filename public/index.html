@@ -230,36 +230,28 @@
 
             <!-- Right: 4 Optional Enhancement Controls -->
             <div class="passport-controls">
-              <!-- 1. Background Removal & Auto Adjust -->
-              <div class="studio-box">
+              <!-- 1. Background Remover & Color Fill (Together & Unmistakable!) -->
+              <div class="studio-box" id="bgColorBox" style="border:2px solid #c4b5fd;background:#faf5ff;">
                 <div class="studio-box-title">
-                  <span>1. Quick Studio Tools</span>
+                  <span>1. Background Remover &amp; Color</span>
                   <span class="optional-tag">Optional</span>
                 </div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                  <button type="button" class="btn btn-primary btn-sm" id="btnRemoveBg" style="background:#7c3aed;flex:1;">
-                    Remove Background
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+                  <button type="button" class="btn btn-primary btn-block" id="btnRemoveBg" style="background:#7c3aed;flex:1;min-height:42px;font-size:0.94rem;">
+                    Remove Background (AI)
                   </button>
-                  <button type="button" class="btn btn-outline btn-sm" id="btnUndoBg" style="display:none;">
+                  <button type="button" class="btn btn-outline btn-sm" id="btnUndoBg" style="display:none;min-height:42px;">
                     Restore BG
                   </button>
-                  <button type="button" class="btn btn-outline btn-sm" id="btnAutoAdjust" style="flex:1;">
-                    Auto Adjust
-                  </button>
                 </div>
-                <div id="bgStatusNote" class="notice notice-info hidden" style="margin-top:8px;margin-bottom:0;font-size:0.78rem;padding:7px 10px;"></div>
-                <div id="edgeSmoothRow" class="slider-row hidden" style="margin-top:10px;margin-bottom:0;">
+                <div id="bgStatusNote" class="notice notice-info hidden" style="margin-bottom:10px;font-size:0.78rem;padding:7px 10px;"></div>
+                <div id="edgeSmoothRow" class="slider-row hidden" style="margin-bottom:10px;">
                   <label for="slEdgeSmooth">Edge Soft</label>
                   <input type="range" id="slEdgeSmooth" min="4" max="42" value="22" />
                   <span id="valEdgeSmooth">22</span>
                 </div>
-              </div>
-
-              <!-- 2. Background Color Fill -->
-              <div class="studio-box" id="bgColorBox">
-                <div class="studio-box-title">
-                  <span>2. Background Color</span>
-                  <span class="optional-tag">After BG Remove</span>
+                <div style="font-size:0.76rem;font-weight:700;color:#5b21b6;margin-bottom:6px;">
+                  Background Color (tap any color to remove BG &amp; fill):
                 </div>
                 <div class="bg-swatches" id="bgSwatches">
                   <button type="button" class="bg-swatch active" data-color="#FFFFFF" title="Pure White" style="background:#FFFFFF;"></button>
@@ -272,11 +264,16 @@
                 </div>
               </div>
 
-              <!-- 3. Lighting Adjustment -->
+              <!-- 2. Auto Adjust & Lighting Adjustment -->
               <div class="studio-box">
                 <div class="studio-box-title">
-                  <span>3. Lighting Adjustment</span>
-                  <button type="button" class="btn btn-outline btn-sm" id="btnResetLighting" style="padding:3px 8px;min-height:26px;font-size:0.72rem;">Reset</button>
+                  <span>2. Auto Adjust &amp; Lighting</span>
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    <button type="button" class="btn btn-outline btn-sm" id="btnAutoAdjust" style="padding:4px 10px;min-height:28px;font-size:0.74rem;">
+                      Auto Adjust
+                    </button>
+                    <button type="button" class="btn btn-outline btn-sm" id="btnResetLighting" style="padding:4px 8px;min-height:28px;font-size:0.72rem;">Reset</button>
+                  </div>
                 </div>
                 <div class="slider-row">
                   <label for="slBrightness">Brightness</label>
