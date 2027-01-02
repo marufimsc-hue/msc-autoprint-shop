@@ -8,7 +8,8 @@ param(
     [int]$Copies = 1,
     [ValidateSet("bw", "color")]
     [string]$ColorMode = "bw",
-    [switch]$ExactA4
+    [switch]$ExactA4,
+    [switch]$FirstPageOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -163,13 +164,18 @@ function Print-PdfSilent {
         [string]$PathToFile,
         [string]$TargetPrinter,
         [int]$NumCopies,
-        [bool]$UseColor
+        [bool]$UseColor,
+        [bool]$UseFirstPageOnly = $false
     )
 
     $sumatra = Find-SumatraPdf
     if ($sumatra) {
         $colorFlag = if ($UseColor) { "color" } else { "monochrome" }
-        $settings = "${NumCopies}x,${colorFlag},fit"
+        $settings = if ($UseFirstPageOnly) {
+            "1-1,${NumCopies}x,${colorFlag},fit"
+        } else {
+            "${NumCopies}x,${colorFlag},fit"
+        }
         $proc = Start-Process -FilePath $sumatra `
             -ArgumentList @("-print-to", "`"$TargetPrinter`"", "-print-settings", $settings, "-silent", "`"$PathToFile`"") `
             -Wait -PassThru -WindowStyle Hidden
@@ -222,7 +228,7 @@ try {
             exit 0
         }
         elseif ($ext -eq ".pdf") {
-            $method = Print-PdfSilent -PathToFile $FilePath -TargetPrinter $PrinterName -NumCopies $safeCopies -UseColor $useColor
+            $method = Print-PdfSilent -PathToFile $FilePath -TargetPrinter $PrinterName -NumCopies $safeCopies -UseColor $useColor -UseFirstPageOnly $FirstPageOnly.IsPresent
             Write-JsonResult ([PSCustomObject]@{
                 ok      = $true
                 method  = $method
