@@ -1103,7 +1103,10 @@
     }
 
     if ($('upiSection')) $('upiSection').classList.add('hidden');
-    if (!ppEnabled && cfg.upiId && cfg.upiId.trim()) {
+    const hasUpi = Boolean(cfg.upiId && cfg.upiId.trim());
+    if ($('upiIdRow')) $('upiIdRow').classList.toggle('hidden', !hasUpi);
+    if ($('upiQrBlock')) $('upiQrBlock').classList.toggle('hidden', !hasUpi);
+    if (hasUpi) {
       $('upiMissingNotice').classList.add('hidden');
       const pa = encodeURIComponent(cfg.upiId.trim());
       const pn = encodeURIComponent((cfg.upiPayeeName || cfg.shopName || 'Print Shop').slice(0, 40));
@@ -1117,6 +1120,7 @@
     } else if (ppEnabled) {
       $('upiMissingNotice').classList.add('hidden');
     } else {
+      state.currentUpiUrl = '';
       $('upiMissingNotice').classList.remove('hidden');
     }
 
@@ -1601,10 +1605,12 @@
 
     if ($('btnChooseUpiApps')) {
       $('btnChooseUpiApps').addEventListener('click', () => {
-        if ($('upiSection') && state.config && state.config.upiId) {
+        if ($('upiSection')) {
           $('upiSection').classList.remove('hidden');
           $('upiSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
-        } else if ($('upiMissingNotice')) {
+        }
+        const hasUpi = Boolean(state.config && state.config.upiId && state.config.upiId.trim());
+        if (!hasUpi && $('upiMissingNotice')) {
           $('upiMissingNotice').classList.remove('hidden');
         }
       });
