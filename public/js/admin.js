@@ -607,6 +607,7 @@
     $('s_rateBW').value = s.rateBW ?? 5;
     $('s_rateColor').value = s.rateColor ?? 10;
     if ($('s_ratePassportPerSet')) $('s_ratePassportPerSet').value = s.ratePassportPerSet ?? 20;
+    if ($('s_ratePassportSet12')) $('s_ratePassportSet12').value = s.ratePassportSet12 ?? 30;
     $('s_currencySymbol').value = s.currencySymbol || '₹';
     $('s_billingUnit').value = s.billingUnit || 'per_page';
     $('s_defaultColorMode').value = s.defaultColorMode || 'bw';
@@ -899,6 +900,7 @@
       rateBW: parseFloat($('s_rateBW').value),
       rateColor: parseFloat($('s_rateColor').value),
       ratePassportPerSet: parseFloat($('s_ratePassportPerSet').value),
+      ratePassportSet12: parseFloat($('s_ratePassportSet12').value),
       currencySymbol: $('s_currencySymbol').value,
       billingUnit: $('s_billingUnit').value,
       defaultColorMode: $('s_defaultColorMode').value,

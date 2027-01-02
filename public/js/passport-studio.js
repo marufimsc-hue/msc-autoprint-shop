@@ -388,7 +388,7 @@
   /**
    * Compose exact physical Portrait A4 sheet (210mm x 297mm @ 240 DPI = 1984 x 2806 px)
    * Passport photo size: 1.2" x 1.5" (30.48mm x 38.10mm), 6 photos per row!
-   * Supports 1 to 6 sets -> 6, 12, 18, 24, 30, 36 photos on ONE sheet with zero wasted paper.
+   * Supports 1 set (6 photos) or 2 sets (6+6 = 12 photos max) on ONE sheet.
    */
   function composePassportA4Sheet(photoCanvas, sets = 1, previewMode = false) {
     const dpi = previewMode ? 96 : 240;
@@ -405,7 +405,7 @@
     const startX = Math.round((sheetW - rowW) / 2); // ~7.3mm safe left/right margin
     const startY = mmToPx(8); // 8mm safe top margin
 
-    const safeSets = Math.max(1, Math.min(6, Math.round(Number(sets) || 1)));
+    const safeSets = Math.max(1, Math.min(2, Math.round(Number(sets) || 1)));
 
     const canvas = document.createElement('canvas');
     canvas.width = sheetW;
@@ -430,27 +430,25 @@
       }
     }
 
-    // In preview ONLY, faintly mark the empty remaining sheet space so customers see why +6 saves paper!
-    if (previewMode && safeSets < 6) {
-      const usedBottom = startY + safeSets * photoH + (safeSets - 1) * gapY + mmToPx(6);
-      if (usedBottom < sheetH - mmToPx(30)) {
-        const availSets = 6 - safeSets;
-        ctx.save();
-        ctx.strokeStyle = '#e2e8f0';
-        ctx.setLineDash([6, 6]);
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(startX, usedBottom, rowW, sheetH - usedBottom - mmToPx(12));
-        ctx.setLineDash([]);
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = `600 ${Math.round(dpi * 0.14)}px sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        const midY = (usedBottom + (sheetH - mmToPx(12))) / 2;
-        ctx.fillText(`Space for +${availSets * 6} more photos`, sheetW / 2, midY - 8);
-        ctx.font = `500 ${Math.round(dpi * 0.11)}px sans-serif`;
-        ctx.fillText('Tap "+ Add 6 More" below to use full paper', sheetW / 2, midY + 12);
-        ctx.restore();
-      }
+    // In preview ONLY, faintly mark space for +6 more photos when only 6 are selected (max 12!)
+    if (previewMode && safeSets < 2) {
+      const nextY = startY + photoH + gapY;
+      ctx.save();
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.setLineDash([6, 6]);
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(startX, nextY, rowW, photoH);
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#7c3aed';
+      ctx.font = `700 ${Math.round(dpi * 0.13)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const midY = nextY + photoH / 2;
+      ctx.fillText('Tap "+" below for +6 more (12 total = ₹30)', sheetW / 2, midY - 7);
+      ctx.fillStyle = '#059669';
+      ctx.font = `600 ${Math.round(dpi * 0.11)}px sans-serif`;
+      ctx.fillText('Save ₹10 discount on 12 photos!', sheetW / 2, midY + 11);
+      ctx.restore();
     }
 
     return canvas;

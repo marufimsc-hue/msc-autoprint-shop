@@ -77,6 +77,15 @@
     return Number(state.config.ratePassportPerSet);
   }
 
+  function getPassport12Rate() {
+    if (!state.config || state.config.ratePassportSet12 === undefined) return 30;
+    return Number(state.config.ratePassportSet12);
+  }
+
+  function getPassportSheetPrice(sets) {
+    return sets >= 2 ? getPassport12Rate() : getPassportSetRate();
+  }
+
   async function api(url, opts = {}) {
     const headers = { ...(opts.headers || {}) };
     if (state.accessToken) headers['X-Job-Token'] = state.accessToken;
@@ -244,14 +253,17 @@
     const copies = Math.max(1, parseInt($('copiesInput').value, 10) || 1);
 
     if (isPassport) {
-      const rateSet = getPassportSetRate();
       const sets = state.passport.sets;
-      const total = Math.round(sets * rateSet * copies * 100) / 100;
+      const sheetPrice = getPassportSheetPrice(sets);
+      const total = Math.round(sheetPrice * copies * 100) / 100;
+      const disc = Math.max(0, getPassportSetRate() * 2 - getPassport12Rate());
       $('sumPagesLabel').textContent = 'Photos per Sheet';
       $('sumPages').textContent = `${sets * 6} photos (${sets} row${sets === 1 ? '' : 's'})`;
       $('sumCopies').textContent = copies;
       $('sumMode').textContent = 'Color • Photo Paper';
-      $('sumRate').textContent = `${fmtMoney(rateSet)} / 6 photos`;
+      $('sumRate').textContent = sets >= 2
+        ? `${fmtMoney(sheetPrice)} / 12 photos (${fmtMoney(disc)} OFF!)`
+        : `${fmtMoney(sheetPrice)} / 6 photos`;
       $('sumTotal').textContent = fmtMoney(total);
       return;
     }
@@ -734,12 +746,28 @@
   function updatePassportQtyUI() {
     const sets = state.passport.sets;
     const totalPhotos = sets * 6;
-    const price = sets * getPassportSetRate();
+    const price = getPassportSheetPrice(sets);
+    const rate6 = getPassportSetRate();
+    const rate12 = getPassport12Rate();
+    const disc = Math.max(0, rate6 * 2 - rate12);
     if ($('passCountLabel')) $('passCountLabel').textContent = `${totalPhotos} Photos`;
-    if ($('passRowsLabel')) $('passRowsLabel').textContent = `${sets} Row${sets === 1 ? '' : 's'} on Portrait A4`;
+    if ($('passRowsLabel')) {
+      $('passRowsLabel').textContent = sets >= 2
+        ? '2 Rows (Max 12 Photos)'
+        : '1 Row on A4 (Max 12)';
+    }
     if ($('passTotalPrice')) $('passTotalPrice').textContent = fmtMoney(price);
+    if ($('passDiscountNote')) {
+      if (sets >= 2 && disc > 0) {
+        $('passDiscountNote').textContent = `${fmtMoney(disc)} Discount Applied! (was ${fmtMoney(rate6 * 2)})`;
+      } else if (disc > 0) {
+        $('passDiscountNote').textContent = `Tap + for 12 photos at ${fmtMoney(rate12)} (${fmtMoney(disc)} OFF)`;
+      } else {
+        $('passDiscountNote').textContent = '';
+      }
+    }
     if ($('btnPassMinus')) $('btnPassMinus').disabled = sets <= 1;
-    if ($('btnPassPlus')) $('btnPassPlus').disabled = sets >= 6;
+    if ($('btnPassPlus')) $('btnPassPlus').disabled = sets >= 2;
   }
 
   async function runBackgroundRemoval() {
@@ -1524,10 +1552,13 @@
     });
 
     $('btnPassPlus').addEventListener('click', () => {
-      if (state.passport.sets < 6) {
-        state.passport.sets++;
+      if (state.passport.sets < 2) {
+        state.passport.sets = 2;
         renderPassportAll();
-        showToast(`${state.passport.sets * 6} photos set on A4!`);
+        const disc = Math.max(0, getPassportSetRate() * 2 - getPassport12Rate());
+        showToast(disc > 0
+          ? `12 photos set — ${fmtMoney(disc)} discount applied (${fmtMoney(getPassport12Rate())})!`
+          : '12 photos set on A4 (max reached)!');
       }
     });
     $('btnPassMinus').addEventListener('click', () => {
