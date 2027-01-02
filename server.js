@@ -466,6 +466,9 @@ function sanitizeJobForCustomer(job) {
     photoCount: Number(job.photoCount) || 0,
     passportSets: Number(job.passportSets) || 0,
     requiresPhotoPaper: Boolean(job.requiresPhotoPaper || job.jobType === 'passport'),
+    paperType: job.paperType || ((job.requiresPhotoPaper || job.jobType === 'passport') ? 'photo_glossy' : 'plain'),
+    printQuality: job.printQuality || ((job.requiresPhotoPaper || job.jobType === 'passport') ? 'high' : 'standard'),
+    marginMm: (typeof job.marginMm === 'number' && job.marginMm >= 0) ? job.marginMm : null,
     exactA4: Boolean(job.exactA4 || job.jobType === 'passport' || job.jobType === 'id_card'),
     status: job.status,
     paymentStatus: job.paymentStatus,
@@ -492,7 +495,8 @@ function sanitizeJobForCustomer(job) {
       name: p.name,
       type: p.type,
       pageCount: p.pageCount || 1,
-      previewUrl: `/api/jobs/${job.id}/files/${p.id}?t=${encodeURIComponent(job.accessToken)}`
+      updatedAt: p.updatedAt || null,
+      previewUrl: `/api/jobs/${job.id}/files/${p.id}?t=${encodeURIComponent(job.accessToken)}${p.updatedAt ? `&v=${encodeURIComponent(p.updatedAt)}` : ''}`
     }))
   };
 }
@@ -512,7 +516,8 @@ function sanitizeJobForAdmin(job) {
       mime: p.mime,
       size: p.size,
       pageCount: p.pageCount || 1,
-      previewUrl: `/api/jobs/${job.id}/files/${p.id}?t=${encodeURIComponent(job.accessToken)}`
+      updatedAt: p.updatedAt || null,
+      previewUrl: `/api/jobs/${job.id}/files/${p.id}?t=${encodeURIComponent(job.accessToken)}${p.updatedAt ? `&v=${encodeURIComponent(p.updatedAt)}` : ''}`
     }))
   };
 }
@@ -718,6 +723,15 @@ async function dispatchJobPrint(job) {
       if (job.exactA4 || job.jobType === 'passport' || job.jobType === 'id_card') {
         psArgs.push('-ExactA4');
       }
+      if (job.paperType) {
+        psArgs.push('-PaperType', String(job.paperType));
+      }
+      if (job.printQuality) {
+        psArgs.push('-PrintQuality', String(job.printQuality));
+      }
+      if (typeof job.marginMm === 'number' && job.marginMm >= 0) {
+        psArgs.push('-MarginMm', String(job.marginMm));
+      }
       if (page.type === 'pdf') {
         psArgs.push('-FirstPageOnly');
       }
@@ -729,9 +743,10 @@ async function dispatchJobPrint(job) {
     if (errors.length > 0) {
       throw new Error(errors.join('; '));
     }
+    const paperLabel = job.paperType && job.paperType !== 'plain' ? `, ${job.paperType.replace(/_/g, ' ')}` : '';
     job.status = 'printed';
     job.printedAt = new Date().toISOString();
-    job.printMessage = `Printed successfully on "${job.printer}" (${job.copies} ${job.copies === 1 ? 'copy' : 'copies'}, ${job.colorMode === 'color' ? 'Color' : 'B&W'}).`;
+    job.printMessage = `Printed successfully on "${job.printer}" (${job.copies} ${job.copies === 1 ? 'copy' : 'copies'}, ${job.colorMode === 'color' ? 'Color' : 'B&W'}${paperLabel}).`;
   } catch (err) {
     job.status = 'print_failed';
     job.printError = err.message;
@@ -1122,7 +1137,7 @@ async function handleApi(req, res, urlObj) {
       }
 
       if (method === 'PUT') {
-        if (job.status !== 'draft' && job.status !== 'awaiting_payment') {
+        if (!isAdmin && job.status !== 'draft' && job.status !== 'awaiting_payment') {
           return sendError(res, 400, 'Cannot edit files after payment');
         }
         const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
@@ -1141,8 +1156,10 @@ async function handleApi(req, res, urlObj) {
         page.storedName = newStored;
         page.mime = mime || 'image/jpeg';
         page.size = buf.length;
+        page.updatedAt = String(Date.now());
         saveJobs();
-        return sendJson(res, 200, { ok: true, job: sanitizeJobForCustomer(job) });
+        broadcastJob(job);
+        return sendJson(res, 200, { ok: true, job: isAdmin ? sanitizeJobForAdmin(job) : sanitizeJobForCustomer(job) });
       }
     }
 
@@ -1181,6 +1198,8 @@ async function handleApi(req, res, urlObj) {
       const jobType = allowedTypes.includes(body.jobType) ? body.jobType : (job.jobType || 'a4');
       job.jobType = jobType;
       job.requiresPhotoPaper = jobType === 'passport';
+      job.paperType = jobType === 'passport' ? 'photo_glossy' : 'plain';
+      job.printQuality = jobType === 'passport' ? 'high' : 'standard';
       job.exactA4 = jobType === 'passport' || jobType === 'id_card';
 
       if (settings.allowCustomerPrinterSelect && body.printer) {
@@ -1387,11 +1406,55 @@ async function handleApi(req, res, urlObj) {
     }
 
     // --- Admin-only Job Actions ---
+    const applyAdminJobOverrides = body => {
+      if (!body || typeof body !== 'object') return;
+      const allowedPapers = ['plain', 'photo_glossy', 'photo_matte', 'photo_heavy'];
+      if (allowedPapers.includes(body.paperType)) {
+        job.paperType = body.paperType;
+        job.requiresPhotoPaper = body.paperType !== 'plain' || job.jobType === 'passport';
+        if (body.paperType !== 'plain' && !body.printQuality) {
+          job.printQuality = 'high';
+        }
+      }
+      if (body.printQuality === 'high' || body.printQuality === 'standard') {
+        job.printQuality = body.printQuality;
+      }
+      if (typeof body.printer === 'string' && body.printer.trim() && !isPlaceholderPrinter(body.printer)) {
+        job.printer = body.printer.trim().slice(0, 120);
+      }
+      if (body.colorMode === 'bw' || body.colorMode === 'color') {
+        job.colorMode = body.colorMode;
+      }
+      if (body.copies !== undefined) {
+        const c = parseInt(body.copies, 10);
+        if (Number.isFinite(c) && c >= 1) job.copies = Math.min(500, c);
+      }
+      if (body.marginMm !== undefined) {
+        if (body.marginMm === null || body.marginMm === '') {
+          job.marginMm = null;
+        } else {
+          const m = Number(body.marginMm);
+          if (Number.isFinite(m) && m >= 0 && m <= 40) job.marginMm = m;
+        }
+      }
+    };
+
+    if (sub === 'admin-update' && method === 'PATCH') {
+      if (!isAdmin) return sendError(res, 401, 'Admin login required');
+      const body = await readJsonBody(req).catch(() => ({}));
+      applyAdminJobOverrides(body);
+      saveJobs();
+      broadcastJob(job);
+      return sendJson(res, 200, { ok: true, job: sanitizeJobForAdmin(job) });
+    }
+
     if (sub === 'approve-for-payment' && method === 'POST') {
       if (!isAdmin) return sendError(res, 401, 'Admin login required');
       if (!['awaiting_approval', 'awaiting_payment_verify', 'awaiting_payment', 'denied'].includes(job.status)) {
         return sendError(res, 400, `Cannot unlock payment in status: ${job.status}`);
       }
+      const body = await readJsonBody(req).catch(() => ({}));
+      applyAdminJobOverrides(body);
       job.status = 'approved_pay_now';
       job.paymentStatus = 'awaiting_payment';
       job.approvedAt = new Date().toISOString();
@@ -1407,6 +1470,8 @@ async function handleApi(req, res, urlObj) {
       if (!['awaiting_approval', 'awaiting_payment_verify', 'approved_pay_now', 'print_failed', 'denied'].includes(job.status)) {
         return sendError(res, 400, `Cannot approve job in status: ${job.status}`);
       }
+      const body = await readJsonBody(req).catch(() => ({}));
+      applyAdminJobOverrides(body);
       job.paymentStatus = 'paid';
       job.approvedAt = new Date().toISOString();
       job.denyReason = '';
@@ -1430,6 +1495,8 @@ async function handleApi(req, res, urlObj) {
 
     if (sub === 'reprint' && method === 'POST') {
       if (!isAdmin) return sendError(res, 401, 'Admin login required');
+      const body = await readJsonBody(req).catch(() => ({}));
+      applyAdminJobOverrides(body);
       await dispatchJobPrint(job);
       return sendJson(res, 200, { ok: true, job: sanitizeJobForAdmin(job) });
     }
