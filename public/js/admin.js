@@ -6,10 +6,41 @@
     jobs: [],
     stats: { totalToday: 0, printedToday: 0, pendingApproval: 0, revenueToday: 0 },
     filter: 'all',
+    searchQuery: '',
+    paperDrafts: new Map(), // jobId -> { paperType, printQuality }
     printersDraft: [],
     sse: null,
-    knownPendingIds: new Set()
+    knownPendingIds: new Set(),
+    pv: null // Active print preview & editor studio state
   };
+
+  const PAPER_TYPE_LABELS = {
+    plain: 'Plain A4 Paper',
+    photo_glossy: 'Glossy Photo Paper',
+    photo_matte: 'Matte Photo Paper',
+    photo_heavy: 'Premium / Heavy Photo Paper'
+  };
+
+  function getPaperLabel(code) {
+    return PAPER_TYPE_LABELS[code] || 'Plain A4 Paper';
+  }
+
+  function getJobPaperSelection(j) {
+    if (state.paperDrafts.has(j.id)) return state.paperDrafts.get(j.id);
+    const isPhoto = Boolean(j.requiresPhotoPaper || j.jobType === 'passport');
+    return {
+      paperType: j.paperType || (isPhoto ? 'photo_glossy' : 'plain'),
+      printQuality: j.printQuality || (isPhoto ? 'high' : 'standard')
+    };
+  }
+
+  function setJobPaperSelection(jobId, patch) {
+    const j = state.jobs.find(x => x.id === jobId);
+    const cur = j ? getJobPaperSelection(j) : { paperType: 'plain', printQuality: 'standard' };
+    const next = { ...cur, ...patch };
+    state.paperDrafts.set(jobId, next);
+    return next;
+  }
 
   const $ = id => document.getElementById(id);
 
@@ -335,11 +366,23 @@
   }
 
   function filteredJobs() {
+    const q = String(state.searchQuery || '').trim().toLowerCase();
     return state.jobs.filter(j => {
-      if (state.filter === 'pending') return ['awaiting_approval', 'awaiting_payment_verify'].includes(j.status);
-      if (state.filter === 'passport') return Boolean(j.requiresPhotoPaper || j.jobType === 'passport');
-      if (state.filter === 'printed') return j.status === 'printed';
-      if (state.filter === 'failed') return ['denied', 'print_failed'].includes(j.status);
+      if (state.filter === 'pending' && !['awaiting_approval', 'awaiting_payment_verify'].includes(j.status)) return false;
+      if (state.filter === 'passport' && !(j.requiresPhotoPaper || j.jobType === 'passport')) return false;
+      if (state.filter === 'printed' && j.status !== 'printed') return false;
+      if (state.filter === 'failed' && !['denied', 'print_failed'].includes(j.status)) return false;
+
+      if (q) {
+        const hay = [
+          j.jobNumber || '',
+          j.cashCode ? `CASH-${j.cashCode}` : '',
+          j.cashCode || '',
+          j.utrRef || '',
+          j.customerNote || ''
+        ].join(' ').toLowerCase();
+        return hay.includes(q);
+      }
       return true;
     });
   }
@@ -355,13 +398,14 @@
     if (activePhotoJobs.length > 0) {
       const nums = activePhotoJobs.slice(0, 3).map(j => `${j.jobNumber} (${j.photoCount || 6} photos)`).join(', ');
       $('photoPaperAlertText').textContent =
-        `PHOTO PAPER REQUIRED: ${activePhotoJobs.length} Passport Photo job(s) waiting — ${nums}. Put Glossy Photo Paper in the printer!`;
+        `PHOTO PAPER REQUIRED: ${activePhotoJobs.length} Passport Photo job(s) waiting — ${nums}. Select Photo Paper & approve when loaded!`;
     }
   }
 
   function jobTypeBadgeHtml(j) {
     if (j.requiresPhotoPaper || j.jobType === 'passport') {
-      return `<span class="photo-paper-ribbon">📷 PHOTO PAPER • ${j.photoCount || 6} PASSPORT PHOTOS</span>`;
+      const sel = getJobPaperSelection(j);
+      return `<span class="photo-paper-ribbon">📷 ${escapeHtml(getPaperLabel(sel.paperType))} • ${j.photoCount || 6} PHOTOS</span>`;
     }
     if (j.jobType === 'id_card') {
       return '<span class="badge badge-cyan">🪪 ID Card (A4)</span>';
@@ -373,11 +417,50 @@
     renderPhotoPaperBanner();
     const list = $('jobsList');
     const items = filteredJobs();
+    const q = String(state.searchQuery || '').trim();
+    const countBadge = $('queueSearchCount');
+    if (countBadge) {
+      countBadge.classList.toggle('hidden', !q);
+      if (q) countBadge.textContent = `${items.length} found`;
+    }
+    if ($('btnClearQueueSearch')) {
+      $('btnClearQueueSearch').classList.toggle('hidden', !q);
+    }
+
     list.innerHTML = '';
-    $('jobsEmpty').classList.toggle('hidden', items.length > 0);
+    const emptyEl = $('jobsEmpty');
+    emptyEl.classList.toggle('hidden', items.length > 0);
+    if (items.length === 0 && q) {
+      emptyEl.innerHTML = `No print job matching <strong>"${escapeHtml(q)}"</strong>${state.filter !== 'all' ? ' in this filter.' : '.'} ` +
+        `<div style="margin-top:10px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">` +
+        (state.filter !== 'all' ? `<button type="button" class="btn btn-primary btn-sm" id="btnSearchAllJobs">Search All Jobs</button>` : '') +
+        `<button type="button" class="btn btn-outline btn-sm" id="btnEmptyClearSearch">Clear Search</button></div>`;
+      const allBtn = $('btnSearchAllJobs');
+      if (allBtn) {
+        allBtn.addEventListener('click', () => {
+          state.filter = 'all';
+          document.querySelectorAll('#queueFilters .chip').forEach(c => c.classList.toggle('active', c.dataset.filter === 'all'));
+          renderJobs();
+        });
+      }
+      const clrBtn = $('btnEmptyClearSearch');
+      if (clrBtn) {
+        clrBtn.addEventListener('click', () => {
+          state.searchQuery = '';
+          if ($('queueSearchInput')) $('queueSearchInput').value = '';
+          renderJobs();
+        });
+      }
+      return;
+    }
+    if (items.length === 0) {
+      emptyEl.textContent = 'No print jobs in this view yet. Share your QR code so customers can upload documents!';
+      return;
+    }
 
     for (const j of items) {
       const isPhotoJob = Boolean(j.requiresPhotoPaper || j.jobType === 'passport');
+      const paperSel = getJobPaperSelection(j);
       const needsAction = ['awaiting_approval', 'awaiting_payment_verify'].includes(j.status);
       const card = document.createElement('div');
       card.className = 'job-item' + (isPhotoJob ? ' photo-paper-job' : (needsAction ? ' needs-action' : ''));
@@ -397,6 +480,7 @@
         thumb.innerHTML = '<span style="font-size:0.75rem;color:#94a3b8;">No file</span>';
       }
       if (firstPage) {
+        thumb.title = 'Click to open full-size Print Preview & Editor';
         thumb.addEventListener('click', () => openPreview(j));
       }
 
@@ -405,18 +489,20 @@
       const created = j.createdAt ? new Date(j.createdAt).toLocaleString() : '';
       const modeStr = j.colorMode === 'color' ? 'Color' : 'B&W';
       const payLabel = (j.paymentMethod || 'none').toUpperCase() + (j.utrRef ? ` • UTR: ${escapeHtml(j.utrRef)}` : '');
+      const marginInfo = typeof j.marginMm === 'number' ? `${j.marginMm} mm` : ((j.exactA4 || j.jobType === 'passport' || j.jobType === 'id_card') ? '0 mm (Full)' : '9 mm (Auto)');
 
       details.innerHTML = `
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <strong style="font-size:1.02rem;">${escapeHtml(j.jobNumber)}</strong>
+          <strong style="font-size:1.05rem;letter-spacing:0.01em;">${escapeHtml(j.jobNumber)}</strong>
           ${jobTypeBadgeHtml(j)}
           ${statusBadgeHtml(j.status)}
           <span style="font-size:0.78rem;color:var(--text-muted);">${escapeHtml(created)}</span>
         </div>
-        ${isPhotoJob ? `<div style="margin-top:6px;padding:7px 10px;border-radius:8px;background:#fae8ff;border:1px solid #d8b4fe;color:#6b21a8;font-size:0.82rem;font-weight:800;">⚠️ Load Glossy Photo Paper (A4 Portrait) in <strong>${escapeHtml(j.printer)}</strong> before printing!</div>` : ''}
         <div class="job-meta-grid">
           <span>Printer: <strong>${escapeHtml(j.printer)}</strong></span>
-          <span>Mode: <strong>${isPhotoJob ? 'Color (Photo Paper)' : modeStr}</strong></span>
+          <span>Mode: <strong>${isPhotoJob ? 'Color (Photo)' : modeStr}</strong></span>
+          <span>Paper: <strong>${escapeHtml(getPaperLabel(paperSel.paperType))}</strong></span>
+          <span>Margin: <strong>${escapeHtml(marginInfo)}</strong></span>
           <span>${isPhotoJob ? `Photos: <strong>${j.photoCount || 6} × ${j.copies} sheet(s)</strong>` : `Pages × Copies: <strong>${j.pageCount} × ${j.copies}</strong>`}</span>
           <span>Amount: <strong style="color:var(--primary-dark);">${fmtMoney(j.totalAmount)}</strong></span>
           <span>Payment: <strong>${escapeHtml(j.paymentStatus)} (${payLabel})</strong></span>
@@ -426,9 +512,77 @@
         ${j.denyReason ? `<div style="font-size:0.82rem;margin-top:6px;color:var(--danger);font-weight:600;">Denied: ${escapeHtml(j.denyReason)}</div>` : ''}
       `;
 
+      // Inline Photo Paper Selector for Passport Photo Jobs (Requirement 3!)
+      if (isPhotoJob) {
+        const pBox = document.createElement('div');
+        pBox.className = 'passport-paper-box';
+
+        const lbl = document.createElement('label');
+        lbl.textContent = '📷 Select Photo Paper:';
+
+        const selPaper = document.createElement('select');
+        selPaper.setAttribute('aria-label', 'Select Photo Paper Type');
+        [
+          ['photo_glossy', 'Glossy Photo Paper'],
+          ['photo_matte', 'Matte Photo Paper'],
+          ['photo_heavy', 'Premium / Heavy Photo Paper'],
+          ['plain', 'Plain A4 Paper']
+        ].forEach(([val, text]) => {
+          const opt = document.createElement('option');
+          opt.value = val;
+          opt.textContent = text;
+          if (paperSel.paperType === val) opt.selected = true;
+          selPaper.appendChild(opt);
+        });
+        selPaper.addEventListener('change', () => {
+          const nextQ = selPaper.value === 'plain' ? 'standard' : 'high';
+          setJobPaperSelection(j.id, { paperType: selPaper.value, printQuality: nextQ });
+          selQual.value = nextQ;
+          const rib = card.querySelector('.photo-paper-ribbon');
+          if (rib) rib.textContent = `📷 ${getPaperLabel(selPaper.value)} • ${j.photoCount || 6} PHOTOS`;
+          api(`/api/jobs/${j.id}/admin-update`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ paperType: selPaper.value, printQuality: nextQ })
+          }).catch(() => {});
+          showToast(`Selected ${getPaperLabel(selPaper.value)} for ${j.jobNumber}`);
+        });
+
+        const selQual = document.createElement('select');
+        selQual.style.minWidth = '126px';
+        selQual.setAttribute('aria-label', 'Print Quality');
+        [['high', 'High (Photo)'], ['standard', 'Standard']].forEach(([val, text]) => {
+          const opt = document.createElement('option');
+          opt.value = val;
+          opt.textContent = text;
+          if (paperSel.printQuality === val) opt.selected = true;
+          selQual.appendChild(opt);
+        });
+        selQual.addEventListener('change', () => {
+          setJobPaperSelection(j.id, { printQuality: selQual.value });
+          api(`/api/jobs/${j.id}/admin-update`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ printQuality: selQual.value })
+          }).catch(() => {});
+        });
+
+        pBox.append(lbl, selPaper, selQual);
+        details.appendChild(pBox);
+      }
+
       // Actions
       const actions = document.createElement('div');
       actions.className = 'job-actions';
+
+      if (firstPage) {
+        const pvBtn = document.createElement('button');
+        pvBtn.type = 'button';
+        pvBtn.className = 'btn btn-outline btn-sm';
+        pvBtn.textContent = '🔍 Preview / Edit';
+        pvBtn.addEventListener('click', () => openPreview(j));
+        actions.appendChild(pvBtn);
+      }
 
       if (['awaiting_approval', 'awaiting_payment_verify'].includes(j.status)) {
         const payReqBtn = document.createElement('button');
@@ -443,7 +597,9 @@
         const allowBtn = document.createElement('button');
         allowBtn.type = 'button';
         allowBtn.className = 'btn btn-success btn-sm';
-        allowBtn.textContent = j.status === 'print_failed' ? 'Retry Print' : 'Allow & Print';
+        allowBtn.textContent = j.status === 'print_failed'
+          ? 'Retry Print'
+          : (isPhotoJob ? 'Approve Photo Print' : 'Allow & Print');
         allowBtn.addEventListener('click', () => approveJob(j.id, allowBtn));
         actions.appendChild(allowBtn);
       }
@@ -489,11 +645,17 @@
   }
 
   async function approveForPayment(id, btn) {
+    const job = state.jobs.find(x => x.id === id);
+    const paperSel = job ? getJobPaperSelection(job) : null;
     btn.disabled = true;
     btn.textContent = 'Unlocking...';
     showAdminError('');
     try {
-      await api(`/api/jobs/${id}/approve-for-payment`, { method: 'POST' });
+      await api(`/api/jobs/${id}/approve-for-payment`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(paperSel || {})
+      });
       showToast('Approved! Customer now sees UPI app payment button.');
       await loadJobs();
     } catch (err) {
@@ -503,23 +665,36 @@
     }
   }
 
-  async function approveJob(id, btn) {
+  async function approveJob(id, btn, overrides = null) {
     const job = state.jobs.find(x => x.id === id);
-    if (job && (job.requiresPhotoPaper || job.jobType === 'passport')) {
-      const ok = window.confirm(`📷 PHOTO PAPER CHECK!\n\nThis is a Passport Size Photo job (${job.photoCount || 6} photos).\nIs Glossy A4 Photo Paper loaded in "${job.printer}"?\n\nClick OK to start printing.`);
+    const paperSel = overrides || (job ? getJobPaperSelection(job) : { paperType: 'plain', printQuality: 'standard' });
+    if (job && (job.requiresPhotoPaper || job.jobType === 'passport') && !overrides) {
+      const pLabel = getPaperLabel(paperSel.paperType);
+      const ok = window.confirm(
+        `📷 PHOTO PAPER CHECK!\n\nJob: ${job.jobNumber} (${job.photoCount || 6} Passport Photos)\nSelected Paper: ${pLabel} (${paperSel.printQuality === 'high' ? 'High Quality' : 'Standard'})\nPrinter: ${job.printer}\n\nIs "${pLabel}" loaded? Click OK to approve & print.`
+      );
       if (!ok) return;
     }
-    btn.disabled = true;
-    btn.textContent = 'Printing...';
+    const origText = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Printing...';
+    }
     showAdminError('');
     try {
-      await api(`/api/jobs/${id}/approve`, { method: 'POST' });
-      showToast('Approved & sent to printer!');
+      await api(`/api/jobs/${id}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(paperSel)
+      });
+      showToast(`Approved & sent to printer (${getPaperLabel(paperSel.paperType)})!`);
       await loadJobs();
     } catch (err) {
       showAdminError(err.message);
-      btn.disabled = false;
-      btn.textContent = 'Allow & Print';
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = origText || 'Allow & Print';
+      }
     }
   }
 
@@ -539,15 +714,23 @@
     }
   }
 
-  async function reprintJob(id) {
+  async function reprintJob(id, overrides = null) {
     const job = state.jobs.find(x => x.id === id);
-    if (job && (job.requiresPhotoPaper || job.jobType === 'passport')) {
-      const ok = window.confirm(`📷 PHOTO PAPER CHECK!\n\nReprinting ${job.jobNumber} (${job.photoCount || 6} Passport Photos).\nIs Glossy A4 Photo Paper loaded in "${job.printer}"?`);
+    const paperSel = overrides || (job ? getJobPaperSelection(job) : { paperType: 'plain', printQuality: 'standard' });
+    if (job && (job.requiresPhotoPaper || job.jobType === 'passport') && !overrides) {
+      const pLabel = getPaperLabel(paperSel.paperType);
+      const ok = window.confirm(
+        `📷 PHOTO PAPER CHECK!\n\nReprinting ${job.jobNumber} (${job.photoCount || 6} Passport Photos)\nSelected Paper: ${pLabel}\nPrinter: ${job.printer}\n\nProceed?`
+      );
       if (!ok) return;
     }
     try {
-      await api(`/api/jobs/${id}/reprint`, { method: 'POST' });
-      showToast('Reprint sent to printer!');
+      await api(`/api/jobs/${id}/reprint`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(paperSel)
+      });
+      showToast(`Reprint sent (${getPaperLabel(paperSel.paperType)})!`);
       await loadJobs();
     } catch (err) {
       showAdminError(err.message);
@@ -558,6 +741,7 @@
     if (!window.confirm(`Delete job ${num} and its uploaded files?`)) return;
     try {
       await api(`/api/jobs/${id}`, { method: 'DELETE' });
+      state.paperDrafts.delete(id);
       showToast(`Deleted ${num}`);
       await loadJobs();
     } catch (err) {
@@ -565,34 +749,563 @@
     }
   }
 
-  function openPreview(job) {
-    $('previewTitle').textContent = `${job.jobNumber} — ${job.pages.length} file(s)`;
-    const body = $('previewBody');
-    body.innerHTML = '';
-    for (const p of job.pages || []) {
-      const cap = document.createElement('div');
-      cap.style.cssText = 'color:#cbd5e1;font-size:0.82rem;margin:8px 0 4px;font-weight:700;';
-      cap.textContent = `${p.name} (${p.pageCount || 1} page${(p.pageCount || 1) === 1 ? '' : 's'})`;
-      body.appendChild(cap);
-      if (p.type === 'pdf') {
-        const frame = document.createElement('iframe');
-        frame.src = window.apiUrl(p.previewUrl) + '#page=1';
-        frame.style.cssText = 'width:100%;height:56vh;border:none;border-radius:8px;background:#fff;margin-bottom:8px;display:block;';
-        body.appendChild(frame);
-        const link = document.createElement('a');
-        link.href = window.apiUrl(p.previewUrl);
-        link.target = '_blank';
-        link.className = 'btn btn-primary btn-sm';
-        link.textContent = 'Open PDF in New Tab';
-        body.appendChild(link);
-      } else {
-        const img = document.createElement('img');
-        img.src = window.apiUrl(p.previewUrl);
-        img.style.cssText = 'max-width:100%;max-height:62vh;border-radius:8px;background:#fff;';
-        body.appendChild(img);
+  // -------------------------------------------------------------------------
+  // Full-Screen Actual-Size Print Preview & Editor Studio (Requirement 4!)
+  // -------------------------------------------------------------------------
+  const A4_PX_W = 794;  // 210mm @ 96 DPI (exact physical 1:1 on standard screens)
+  const A4_PX_H = 1123; // 297mm @ 96 DPI
+  const MM_TO_PX = 96 / 25.4;
+
+  function clonePvCanvas(src) {
+    const c = document.createElement('canvas');
+    c.width = src.width;
+    c.height = src.height;
+    c.getContext('2d').drawImage(src, 0, 0);
+    return c;
+  }
+
+  function computeAutoAdjustLevels(canvas) {
+    const sw = Math.min(240, canvas.width);
+    const sh = Math.max(16, Math.round((canvas.height / canvas.width) * sw));
+    const tmp = document.createElement('canvas');
+    tmp.width = sw;
+    tmp.height = sh;
+    tmp.getContext('2d').drawImage(canvas, 0, 0, sw, sh);
+    const d = tmp.getContext('2d').getImageData(0, 0, sw, sh).data;
+    const hist = new Uint32Array(256);
+    const total = sw * sh;
+    for (let i = 0; i < d.length; i += 4) {
+      const lum = Math.min(255, Math.max(0, Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2])));
+      hist[lum]++;
+    }
+    let cum = 0, p5 = 0, p50 = 128, p95 = 255;
+    for (let i = 0; i < 256; i++) {
+      cum += hist[i];
+      if (cum <= total * 0.05) p5 = i;
+      if (cum <= total * 0.50) p50 = i;
+      if (cum <= total * 0.95) p95 = i;
+    }
+    const brightness = Math.max(-18, Math.min(34, Math.round((154 - p50) * 0.45)));
+    const spread = Math.max(45, p95 - p5);
+    const contrast = Math.max(4, Math.min(30, Math.round(((210 - spread) / 210) * 34) + 6));
+    return { brightness, contrast };
+  }
+
+  function applyToneToCanvas(srcCanvas, brightness, contrast) {
+    if (!brightness && !contrast) return srcCanvas;
+    const c = clonePvCanvas(srcCanvas);
+    const ctx = c.getContext('2d');
+    const imgData = ctx.getImageData(0, 0, c.width, c.height);
+    const d = imgData.data;
+    const bOff = brightness * 1.85;
+    const cVal = contrast * 1.55;
+    const cFactor = (259 * (cVal + 255)) / (255 * (259 - cVal));
+    for (let i = 0; i < d.length; i += 4) {
+      let r = cFactor * ((d[i] + bOff) - 128) + 128;
+      let g = cFactor * ((d[i + 1] + bOff) - 128) + 128;
+      let b = cFactor * ((d[i + 2] + bOff) - 128) + 128;
+      d[i] = r < 0 ? 0 : (r > 255 ? 255 : r);
+      d[i + 1] = g < 0 ? 0 : (g > 255 ? 255 : g);
+      d[i + 2] = b < 0 ? 0 : (b > 255 ? 255 : b);
+      d[i + 3] = 255;
+    }
+    ctx.putImageData(imgData, 0, 0);
+    return c;
+  }
+
+  function pushPvUndo() {
+    const pv = state.pv;
+    if (!pv || !pv.workingCanvas) return;
+    pv.undoStack.push({
+      canvas: clonePvCanvas(pv.workingCanvas),
+      brightness: pv.brightness,
+      contrast: pv.contrast,
+      scalePct: pv.scalePct,
+      dirty: pv.dirty
+    });
+    if (pv.undoStack.length > 20) pv.undoStack.shift();
+    syncPvButtons();
+  }
+
+  function syncPvButtons() {
+    const pv = state.pv;
+    if (!pv) return;
+    const isImg = pv.page && pv.page.type === 'image';
+    $('pvImageToolsBox').classList.toggle('hidden', !isImg);
+    $('btnPvUndo').disabled = !pv.undoStack.length;
+    $('btnPvSaveImage').disabled = !pv.dirty || !isImg;
+    $('pvDirtyBadge').classList.toggle('hidden', !pv.dirty);
+    $('pvBrightness').value = pv.brightness;
+    $('pvValBrightness').textContent = pv.brightness;
+    $('pvContrast').value = pv.contrast;
+    $('pvValContrast').textContent = pv.contrast;
+    $('pvScale').value = pv.scalePct;
+    $('pvValScale').textContent = `${pv.scalePct}%`;
+    $('pvMarginMm').value = pv.marginMm;
+    $('pvMarginVal').textContent = `${pv.marginMm} mm`;
+    $('pvCropActions').classList.toggle('hidden', !pv.cropMode);
+    $('btnPvCropToggle').classList.toggle('btn-primary', pv.cropMode);
+    $('btnPvCropToggle').classList.toggle('btn-outline', !pv.cropMode);
+  }
+
+  function populatePvPrinterSelect(selectedPrinter) {
+    const sel = $('pvPrinter');
+    sel.innerHTML = '';
+    const printers = (state.settings && state.settings.printers) || [];
+    const seen = new Set();
+    for (const p of printers.filter(x => x && x.enabled !== false && x.name)) {
+      const opt = document.createElement('option');
+      opt.value = p.name;
+      opt.textContent = p.label || p.name;
+      if (p.name === selectedPrinter) opt.selected = true;
+      sel.appendChild(opt);
+      seen.add(p.name);
+    }
+    if (selectedPrinter && !seen.has(selectedPrinter)) {
+      const opt = document.createElement('option');
+      opt.value = selectedPrinter;
+      opt.textContent = selectedPrinter;
+      opt.selected = true;
+      sel.appendChild(opt);
+    }
+  }
+
+  function getPvOrientation() {
+    const pv = state.pv;
+    if (!pv) return 'portrait';
+    const isExact = Boolean(pv.job.exactA4 || pv.job.jobType === 'passport' || pv.job.jobType === 'id_card');
+    if (isExact) return 'portrait';
+    if (pv.workingCanvas && pv.workingCanvas.width > pv.workingCanvas.height) return 'landscape';
+    return 'portrait';
+  }
+
+  function getPvSheetBaseSize() {
+    return getPvOrientation() === 'landscape'
+      ? { w: A4_PX_H, h: A4_PX_W }
+      : { w: A4_PX_W, h: A4_PX_H };
+  }
+
+  function applyPvZoomLayout() {
+    const pv = state.pv;
+    if (!pv) return;
+    const base = getPvSheetBaseSize();
+    const stage = $('previewStage');
+    const availW = Math.max(240, stage.clientWidth - 44);
+    const availH = Math.max(240, stage.clientHeight - 58);
+
+    let zoom = pv.zoom;
+    if (pv.zoomMode === 'fit') {
+      zoom = Math.min(availW / base.w, availH / base.h);
+      pv.zoom = zoom;
+    } else if (pv.zoomMode === 'actual') {
+      zoom = 1;
+      pv.zoom = 1;
+    }
+
+    const dispW = Math.round(base.w * zoom);
+    const dispH = Math.round(base.h * zoom);
+    const frame = $('pvSheetFrame');
+    frame.style.width = `${dispW}px`;
+    frame.style.height = `${dispH}px`;
+
+    const pct = Math.round(zoom * 100);
+    $('pvZoomReadout').textContent = pv.zoomMode === 'fit' ? `Fit (${pct}%)` : `${pct}%`;
+    $('btnPvFit').classList.toggle('active', pv.zoomMode === 'fit');
+    $('btnPvActual').classList.toggle('active', pv.zoomMode === 'actual');
+
+    const orientLabel = getPvOrientation() === 'landscape' ? 'Landscape 297 × 210 mm' : 'Portrait 210 × 297 mm';
+    $('previewSizeLabel').textContent = orientLabel;
+    $('pvSheetCaption').textContent = `A4 ${orientLabel} • ${pv.zoomMode === 'actual' ? 'Actual Size 1:1 (96 DPI)' : `${pct}% view`} • Dashed blue = ${pv.marginMm} mm margin`;
+
+    // Position margin guide box in exact scaled pixels
+    const guide = $('pvMarginGuide');
+    const mPx = pv.marginMm * MM_TO_PX * zoom;
+    guide.style.left = `${mPx}px`;
+    guide.style.top = `${mPx}px`;
+    guide.style.right = `${mPx}px`;
+    guide.style.bottom = `${mPx}px`;
+    guide.classList.toggle('hidden', pv.page && pv.page.type === 'pdf');
+  }
+
+  function renderPvCanvas() {
+    const pv = state.pv;
+    if (!pv || !pv.page || pv.page.type !== 'image' || !pv.workingCanvas) return;
+    const base = getPvSheetBaseSize();
+    const canvas = $('pvCanvas');
+    // Render sheet canvas crisp at 1:1 A4 logical pixels (794x1123 or 1123x794)
+    if (canvas.width !== base.w || canvas.height !== base.h) {
+      canvas.width = base.w;
+      canvas.height = base.h;
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, base.w, base.h);
+
+    const toned = applyToneToCanvas(pv.workingCanvas, pv.brightness, pv.contrast);
+    const mPx = Math.max(0, pv.marginMm * MM_TO_PX);
+    const availW = Math.max(20, base.w - mPx * 2);
+    const availH = Math.max(20, base.h - mPx * 2);
+    const fitRatio = Math.min(availW / toned.width, availH / toned.height);
+    const drawRatio = fitRatio * (pv.scalePct / 100);
+    const dw = toned.width * drawRatio;
+    const dh = toned.height * drawRatio;
+    const dx = mPx + (availW - dw) / 2;
+    const dy = mPx + (availH - dh) / 2;
+    pv.imgBox = { x: dx, y: dy, w: dw, h: dh };
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(toned, dx, dy, dw, dh);
+
+    if (pv.cropMode) {
+      const c = pv.crop;
+      const cx = dx + c.x * dw;
+      const cy = dy + c.y * dh;
+      const cw = c.w * dw;
+      const ch = c.h * dh;
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+      ctx.fillRect(dx, dy, dw, cy - dy);
+      ctx.fillRect(dx, cy + ch, dw, dy + dh - (cy + ch));
+      ctx.fillRect(dx, cy, cx - dx, ch);
+      ctx.fillRect(cx + cw, cy, dx + dw - (cx + cw), ch);
+
+      ctx.strokeStyle = '#0ea5e9';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(cx, cy, cw, ch);
+
+      const corners = [
+        [cx, cy], [cx + cw, cy], [cx, cy + ch], [cx + cw, cy + ch]
+      ];
+      ctx.fillStyle = '#0ea5e9';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.5;
+      for (const [hx, hy] of corners) {
+        ctx.beginPath();
+        ctx.arc(hx, hy, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
       }
     }
+
+    applyPvZoomLayout();
+  }
+
+  function pvGetCanvasPoint(e) {
+    const canvas = $('pvCanvas');
+    const rect = canvas.getBoundingClientRect();
+    const pt = e.touches && e.touches[0] ? e.touches[0] : e;
+    return {
+      x: ((pt.clientX - rect.left) / rect.width) * canvas.width,
+      y: ((pt.clientY - rect.top) / rect.height) * canvas.height
+    };
+  }
+
+  function bindPvCropPointerEvents() {
+    const canvas = $('pvCanvas');
+    const onDown = e => {
+      const pv = state.pv;
+      if (!pv || !pv.cropMode || !pv.imgBox) return;
+      const p = pvGetCanvasPoint(e);
+      const b = pv.imgBox;
+      const cx = b.x + pv.crop.x * b.w;
+      const cy = b.y + pv.crop.y * b.h;
+      const cw = pv.crop.w * b.w;
+      const ch = pv.crop.h * b.h;
+      const tol = 28;
+      let mode = null;
+      if (Math.hypot(p.x - cx, p.y - cy) < tol) mode = 'nw';
+      else if (Math.hypot(p.x - (cx + cw), p.y - cy) < tol) mode = 'ne';
+      else if (Math.hypot(p.x - cx, p.y - (cy + ch)) < tol) mode = 'sw';
+      else if (Math.hypot(p.x - (cx + cw), p.y - (cy + ch)) < tol) mode = 'se';
+      else if (p.x >= cx && p.x <= cx + cw && p.y >= cy && p.y <= cy + ch) mode = 'move';
+      if (!mode) return;
+      e.preventDefault();
+      pv.drag = { mode, startX: p.x, startY: p.y, orig: { ...pv.crop } };
+    };
+    const onMove = e => {
+      const pv = state.pv;
+      if (!pv || !pv.drag || !pv.imgBox) return;
+      e.preventDefault();
+      const p = pvGetCanvasPoint(e);
+      const b = pv.imgBox;
+      const dx = (p.x - pv.drag.startX) / b.w;
+      const dy = (p.y - pv.drag.startY) / b.h;
+      const o = pv.drag.orig;
+      const minSz = 0.08;
+      let l = o.x, t = o.y, r = o.x + o.w, bt = o.y + o.h;
+      if (pv.drag.mode === 'move') {
+        const nx = Math.max(0, Math.min(1 - o.w, o.x + dx));
+        const ny = Math.max(0, Math.min(1 - o.h, o.y + dy));
+        pv.crop = { x: nx, y: ny, w: o.w, h: o.h };
+      } else {
+        if (pv.drag.mode.includes('w')) l = Math.max(0, Math.min(r - minSz, o.x + dx));
+        if (pv.drag.mode.includes('e')) r = Math.min(1, Math.max(l + minSz, o.x + o.w + dx));
+        if (pv.drag.mode.includes('n')) t = Math.max(0, Math.min(bt - minSz, o.y + dy));
+        if (pv.drag.mode.includes('s')) bt = Math.min(1, Math.max(t + minSz, o.y + o.h + dy));
+        pv.crop = { x: l, y: t, w: r - l, h: bt - t };
+      }
+      renderPvCanvas();
+    };
+    const onUp = () => {
+      if (state.pv) state.pv.drag = null;
+    };
+    canvas.addEventListener('mousedown', onDown);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    canvas.addEventListener('touchstart', onDown, { passive: false });
+    window.addEventListener('touchmove', onMove, { passive: false });
+    window.addEventListener('touchend', onUp);
+  }
+
+  async function loadPvPage(pageIdx) {
+    const pv = state.pv;
+    if (!pv) return;
+    const pages = pv.job.pages || [];
+    const page = pages[pageIdx];
+    if (!page) return;
+    pv.pageIdx = pageIdx;
+    pv.page = page;
+    pv.undoStack = [];
+    pv.cropMode = false;
+    pv.crop = { x: 0.04, y: 0.04, w: 0.92, h: 0.92 };
+    pv.brightness = 0;
+    pv.contrast = 0;
+    pv.scalePct = 100;
+    pv.dirty = false;
+
+    // Highlight active page tab
+    document.querySelectorAll('#pvPagesStrip .chip').forEach((ch, idx) => {
+      ch.classList.toggle('active', idx === pageIdx);
+    });
+
+    const pdfBox = $('pvPdfContainer');
+    const canvas = $('pvCanvas');
+
+    if (page.type === 'pdf') {
+      canvas.classList.add('hidden');
+      pdfBox.classList.remove('hidden');
+      const fullUrl = window.apiUrl(page.previewUrl);
+      pdfBox.innerHTML = `<iframe src="${escapeHtml(fullUrl)}#page=1"></iframe>` +
+        `<div style="padding:8px;background:#0f172a;text-align:center;">` +
+        `<a href="${escapeHtml(fullUrl)}" target="_blank" class="btn btn-primary btn-sm">Open PDF in New Tab</a></div>`;
+      syncPvButtons();
+      applyPvZoomLayout();
+      return;
+    }
+
+    pdfBox.classList.add('hidden');
+    pdfBox.innerHTML = '';
+    canvas.classList.remove('hidden');
+
+    const imgUrl = window.apiUrl(page.previewUrl) + `&pv=${Date.now()}`;
+    await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0);
+        pv.origCanvas = clonePvCanvas(c);
+        pv.workingCanvas = c;
+        resolve();
+      };
+      img.onerror = () => reject(new Error('Could not load image for preview'));
+      img.src = imgUrl;
+    });
+
+    syncPvButtons();
+    renderPvCanvas();
+  }
+
+  async function openPreview(job) {
+    const isPhoto = Boolean(job.requiresPhotoPaper || job.jobType === 'passport');
+    const isExact = Boolean(job.exactA4 || job.jobType === 'passport' || job.jobType === 'id_card');
+    const paperSel = getJobPaperSelection(job);
+    const defaultMargin = typeof job.marginMm === 'number' ? job.marginMm : (isExact ? 0 : 9);
+
+    state.pv = {
+      job,
+      pageIdx: 0,
+      page: (job.pages || [])[0] || null,
+      origCanvas: null,
+      workingCanvas: null,
+      undoStack: [],
+      brightness: 0,
+      contrast: 0,
+      scalePct: 100,
+      marginMm: defaultMargin,
+      zoomMode: 'fit',
+      zoom: 1,
+      cropMode: false,
+      crop: { x: 0.04, y: 0.04, w: 0.92, h: 0.92 },
+      imgBox: null,
+      drag: null,
+      dirty: false
+    };
+
+    $('previewTitle').textContent = `${job.jobNumber} — Print Preview & Editor`;
+    const typeBadge = $('previewTypeBadge');
+    if (isPhoto) {
+      typeBadge.className = 'badge badge-purple';
+      typeBadge.textContent = `Passport (${job.photoCount || 6} Photos)`;
+    } else if (job.jobType === 'id_card') {
+      typeBadge.className = 'badge badge-cyan';
+      typeBadge.textContent = 'ID Card (A4)';
+    } else {
+      typeBadge.className = 'badge badge-blue';
+      typeBadge.textContent = 'A4 Document';
+    }
+
+    populatePvPrinterSelect(job.printer);
+    $('pvPaperType').value = paperSel.paperType;
+    $('pvQuality').value = paperSel.printQuality;
+    $('pvColorMode').value = job.colorMode === 'color' ? 'color' : 'bw';
+    $('pvCopies').value = job.copies || 1;
+    $('btnPvSaveAndPrint').textContent = job.status === 'printed'
+      ? 'Save & Reprint'
+      : (isPhoto ? 'Save & Approve Photo Print' : 'Save & Allow Print');
+
+    // Multi-page strip
+    const strip = $('pvPagesStrip');
+    const pages = job.pages || [];
+    strip.innerHTML = '';
+    strip.classList.toggle('hidden', pages.length <= 1);
+    pages.forEach((p, idx) => {
+      const ch = document.createElement('button');
+      ch.type = 'button';
+      ch.className = 'chip' + (idx === 0 ? ' active' : '');
+      ch.textContent = `Page ${idx + 1}: ${p.name.slice(0, 22)}`;
+      ch.addEventListener('click', () => loadPvPage(idx).catch(e => showAdminError(e.message)));
+      strip.appendChild(ch);
+    });
+
     $('previewModal').classList.remove('hidden');
+    syncPvButtons();
+    applyPvZoomLayout();
+    try {
+      await loadPvPage(0);
+    } catch (err) {
+      showAdminError(err.message);
+    }
+  }
+
+  function closePreview() {
+    $('previewModal').classList.add('hidden');
+    state.pv = null;
+  }
+
+  async function savePvImageEdits() {
+    const pv = state.pv;
+    if (!pv || !pv.page || pv.page.type !== 'image' || !pv.workingCanvas) return false;
+    let exportCanvas = applyToneToCanvas(pv.workingCanvas, pv.brightness, pv.contrast);
+    if (pv.scalePct !== 100) {
+      // Bake content scale relative to white frame of matching aspect ratio
+      const w = exportCanvas.width;
+      const h = exportCanvas.height;
+      const framed = document.createElement('canvas');
+      framed.width = w;
+      framed.height = h;
+      const fctx = framed.getContext('2d');
+      fctx.fillStyle = '#FFFFFF';
+      fctx.fillRect(0, 0, w, h);
+      const s = pv.scalePct / 100;
+      const dw = w * s;
+      const dh = h * s;
+      fctx.imageSmoothingEnabled = true;
+      fctx.imageSmoothingQuality = 'high';
+      fctx.drawImage(exportCanvas, (w - dw) / 2, (h - dh) / 2, dw, dh);
+      exportCanvas = framed;
+    }
+
+    const blob = await new Promise((resolve, reject) => {
+      exportCanvas.toBlob(b => (b ? resolve(b) : reject(new Error('Could not export edited image'))), 'image/jpeg', 0.93);
+    });
+
+    const res = await api(`/api/jobs/${pv.job.id}/files/${pv.page.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'image/jpeg' },
+      body: blob
+    });
+    pv.job = res.job;
+    pv.page = (res.job.pages || []).find(p => p.id === pv.page.id) || pv.page;
+    pv.workingCanvas = clonePvCanvas(exportCanvas);
+    pv.origCanvas = clonePvCanvas(exportCanvas);
+    pv.brightness = 0;
+    pv.contrast = 0;
+    pv.scalePct = 100;
+    pv.dirty = false;
+    pv.undoStack = [];
+    syncPvButtons();
+    renderPvCanvas();
+
+    const jIdx = state.jobs.findIndex(x => x.id === res.job.id);
+    if (jIdx !== -1) state.jobs[jIdx] = res.job;
+    renderJobs();
+    return true;
+  }
+
+  function getPvSettingsPayload() {
+    const pv = state.pv;
+    if (!pv) return {};
+    return {
+      printer: $('pvPrinter').value,
+      paperType: $('pvPaperType').value,
+      printQuality: $('pvQuality').value,
+      colorMode: $('pvColorMode').value,
+      copies: Math.max(1, parseInt($('pvCopies').value, 10) || 1),
+      marginMm: Number($('pvMarginMm').value)
+    };
+  }
+
+  async function savePvSettingsOnly() {
+    const pv = state.pv;
+    if (!pv) return;
+    const payload = getPvSettingsPayload();
+    setJobPaperSelection(pv.job.id, { paperType: payload.paperType, printQuality: payload.printQuality });
+    const res = await api(`/api/jobs/${pv.job.id}/admin-update`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    pv.job = res.job;
+    const jIdx = state.jobs.findIndex(x => x.id === res.job.id);
+    if (jIdx !== -1) state.jobs[jIdx] = res.job;
+    renderJobs();
+    showToast('Print & paper settings saved!');
+  }
+
+  async function savePvAndPrint() {
+    const pv = state.pv;
+    if (!pv) return;
+    const btn = $('btnPvSaveAndPrint');
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Saving & Sending...';
+    showAdminError('');
+    try {
+      if (pv.dirty && pv.page && pv.page.type === 'image') {
+        await savePvImageEdits();
+      }
+      const payload = getPvSettingsPayload();
+      setJobPaperSelection(pv.job.id, { paperType: payload.paperType, printQuality: payload.printQuality });
+      const jobId = pv.job.id;
+      const isReprint = pv.job.status === 'printed';
+      closePreview();
+      if (isReprint) {
+        await reprintJob(jobId, payload);
+      } else {
+        await approveJob(jobId, null, payload);
+      }
+    } catch (err) {
+      showAdminError(err.message);
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -883,6 +1596,24 @@
 
     $('btnRefreshJobs').addEventListener('click', () => loadJobs().catch(e => showAdminError(e.message)));
 
+    // Token Number Search
+    if ($('queueSearchInput')) {
+      $('queueSearchInput').addEventListener('input', e => {
+        state.searchQuery = e.target.value;
+        renderJobs();
+      });
+    }
+    if ($('btnClearQueueSearch')) {
+      $('btnClearQueueSearch').addEventListener('click', () => {
+        state.searchQuery = '';
+        if ($('queueSearchInput')) {
+          $('queueSearchInput').value = '';
+          $('queueSearchInput').focus();
+        }
+        renderJobs();
+      });
+    }
+
     if ($('btnFilterPhotoJobs')) {
       $('btnFilterPhotoJobs').addEventListener('click', () => {
         document.querySelectorAll('#queueFilters .chip').forEach(c => {
@@ -920,7 +1651,7 @@
         state.settings = res.settings;
         populateSettingsForm();
         if (!res.supported) {
-          showToast('Windows printer detection is only available when running on Windows.');
+          showToast('Cloud server runs on Linux. Run SETUP-AUTOSTART.bat on your shop Windows PC to connect printers.', 5000);
         } else {
           showToast(`Detected ${(res.discovered || []).length} printer(s)!`);
         }
@@ -1066,11 +1797,201 @@
       showToast('Upload URL copied!');
     });
 
-    // Preview Modal
-    $('btnClosePreview').addEventListener('click', () => $('previewModal').classList.add('hidden'));
+    // Full-Screen Print Preview & Editor Studio
+    $('btnClosePreview').addEventListener('click', closePreview);
     $('previewModal').addEventListener('click', e => {
-      if (e.target === $('previewModal')) $('previewModal').classList.add('hidden');
+      if (e.target === $('previewModal')) closePreview();
     });
+    window.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && state.pv) closePreview();
+    });
+    window.addEventListener('resize', () => {
+      if (state.pv && state.pv.zoomMode === 'fit') applyPvZoomLayout();
+    });
+
+    $('btnPvFit').addEventListener('click', () => {
+      if (!state.pv) return;
+      state.pv.zoomMode = 'fit';
+      applyPvZoomLayout();
+    });
+    $('btnPvActual').addEventListener('click', () => {
+      if (!state.pv) return;
+      state.pv.zoomMode = 'actual';
+      applyPvZoomLayout();
+    });
+    $('btnPvZoomIn').addEventListener('click', () => {
+      if (!state.pv) return;
+      state.pv.zoomMode = 'custom';
+      state.pv.zoom = Math.min(2.2, Math.round((state.pv.zoom + 0.15) * 100) / 100);
+      applyPvZoomLayout();
+    });
+    $('btnPvZoomOut').addEventListener('click', () => {
+      if (!state.pv) return;
+      state.pv.zoomMode = 'custom';
+      state.pv.zoom = Math.max(0.3, Math.round((state.pv.zoom - 0.15) * 100) / 100);
+      applyPvZoomLayout();
+    });
+
+    const rotatePv = delta => {
+      const pv = state.pv;
+      if (!pv || !pv.workingCanvas) return;
+      pushPvUndo();
+      const src = pv.workingCanvas;
+      const out = document.createElement('canvas');
+      out.width = src.height;
+      out.height = src.width;
+      const ctx = out.getContext('2d');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, out.width, out.height);
+      ctx.translate(out.width / 2, out.height / 2);
+      ctx.rotate((delta * Math.PI) / 180);
+      ctx.drawImage(src, -src.width / 2, -src.height / 2);
+      pv.workingCanvas = out;
+      pv.dirty = true;
+      syncPvButtons();
+      renderPvCanvas();
+    };
+    $('btnPvRotLeft').addEventListener('click', () => rotatePv(-90));
+    $('btnPvRotRight').addEventListener('click', () => rotatePv(90));
+
+    $('btnPvCropToggle').addEventListener('click', () => {
+      if (!state.pv) return;
+      state.pv.cropMode = !state.pv.cropMode;
+      state.pv.crop = { x: 0.04, y: 0.04, w: 0.92, h: 0.92 };
+      syncPvButtons();
+      renderPvCanvas();
+    });
+    $('btnPvCancelCrop').addEventListener('click', () => {
+      if (!state.pv) return;
+      state.pv.cropMode = false;
+      syncPvButtons();
+      renderPvCanvas();
+    });
+    $('btnPvApplyCrop').addEventListener('click', () => {
+      const pv = state.pv;
+      if (!pv || !pv.workingCanvas) return;
+      pushPvUndo();
+      const src = pv.workingCanvas;
+      const sx = Math.round(pv.crop.x * src.width);
+      const sy = Math.round(pv.crop.y * src.height);
+      const sw = Math.max(20, Math.min(src.width - sx, Math.round(pv.crop.w * src.width)));
+      const sh = Math.max(20, Math.min(src.height - sy, Math.round(pv.crop.h * src.height)));
+      const out = document.createElement('canvas');
+      out.width = sw;
+      out.height = sh;
+      out.getContext('2d').drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh);
+      pv.workingCanvas = out;
+      pv.cropMode = false;
+      pv.dirty = true;
+      syncPvButtons();
+      renderPvCanvas();
+      showToast('Crop applied — click Save Image Edits or Save & Allow Print.');
+    });
+
+    $('btnPvAutoAdjust').addEventListener('click', () => {
+      const pv = state.pv;
+      if (!pv || !pv.workingCanvas) return;
+      pushPvUndo();
+      const rec = computeAutoAdjustLevels(pv.workingCanvas);
+      pv.brightness = rec.brightness;
+      pv.contrast = rec.contrast;
+      pv.dirty = true;
+      syncPvButtons();
+      renderPvCanvas();
+      showToast('Auto-Adjustment applied!');
+    });
+
+    $('btnPvUndo').addEventListener('click', () => {
+      const pv = state.pv;
+      if (!pv || !pv.undoStack.length) return;
+      const prev = pv.undoStack.pop();
+      pv.workingCanvas = prev.canvas;
+      pv.brightness = prev.brightness;
+      pv.contrast = prev.contrast;
+      pv.scalePct = prev.scalePct;
+      pv.dirty = prev.dirty;
+      pv.cropMode = false;
+      syncPvButtons();
+      renderPvCanvas();
+      showToast('Last preview edit undone');
+    });
+
+    $('btnPvReset').addEventListener('click', () => {
+      const pv = state.pv;
+      if (!pv || !pv.origCanvas) return;
+      pushPvUndo();
+      pv.workingCanvas = clonePvCanvas(pv.origCanvas);
+      pv.brightness = 0;
+      pv.contrast = 0;
+      pv.scalePct = 100;
+      pv.cropMode = false;
+      pv.dirty = false;
+      syncPvButtons();
+      renderPvCanvas();
+      showToast('Preview reset to original');
+    });
+
+    $('pvBrightness').addEventListener('input', e => {
+      if (!state.pv) return;
+      state.pv.brightness = parseInt(e.target.value, 10) || 0;
+      state.pv.dirty = true;
+      syncPvButtons();
+      renderPvCanvas();
+    });
+    $('pvContrast').addEventListener('input', e => {
+      if (!state.pv) return;
+      state.pv.contrast = parseInt(e.target.value, 10) || 0;
+      state.pv.dirty = true;
+      syncPvButtons();
+      renderPvCanvas();
+    });
+    $('pvScale').addEventListener('input', e => {
+      if (!state.pv) return;
+      state.pv.scalePct = parseInt(e.target.value, 10) || 100;
+      state.pv.dirty = true;
+      syncPvButtons();
+      renderPvCanvas();
+    });
+
+    $('pvMarginMm').addEventListener('input', e => {
+      if (!state.pv) return;
+      state.pv.marginMm = parseInt(e.target.value, 10) || 0;
+      syncPvButtons();
+      renderPvCanvas();
+    });
+    document.querySelectorAll('[data-pv-margin]').forEach(ch => {
+      ch.addEventListener('click', () => {
+        if (!state.pv) return;
+        state.pv.marginMm = parseInt(ch.dataset.pvMargin, 10) || 0;
+        syncPvButtons();
+        renderPvCanvas();
+      });
+    });
+
+    $('pvPaperType').addEventListener('change', () => {
+      if ($('pvPaperType').value !== 'plain') {
+        $('pvQuality').value = 'high';
+      }
+    });
+
+    $('btnPvSaveImage').addEventListener('click', async () => {
+      const btn = $('btnPvSaveImage');
+      btn.disabled = true;
+      btn.textContent = 'Saving...';
+      try {
+        await savePvImageEdits();
+        showToast('Edited document saved!');
+      } catch (err) {
+        showAdminError(err.message);
+      } finally {
+        btn.textContent = 'Save Image Edits';
+        syncPvButtons();
+      }
+    });
+    $('btnPvSaveSettings').addEventListener('click', () => savePvSettingsOnly().catch(e => showAdminError(e.message)));
+    $('btnPvSaveAndPrint').addEventListener('click', savePvAndPrint);
+
+    bindPvCropPointerEvents();
   }
 
   bindEvents();

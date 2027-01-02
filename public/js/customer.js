@@ -16,13 +16,16 @@
     pollTimer: null,
     currentUpiUrl: '',
     pageOriginals: new Map(), // pageId -> { blob, isBw }
+    pageUndoStacks: new Map(), // pageId -> Blob[]
 
     // ID Card state
     idCard: {
       frontRawUrl: null,
       frontCanvas: null,
+      frontHistory: [],
       backRawUrl: null,
-      backCanvas: null
+      backCanvas: null,
+      backHistory: []
     },
 
     // Passport Photo Studio state
@@ -458,6 +461,23 @@
         editBtn.textContent = 'Crop / Rotate';
         editBtn.addEventListener('click', () => openA4Cropper(p));
         actions.appendChild(editBtn);
+
+        const autoBtn = document.createElement('button');
+        autoBtn.type = 'button';
+        autoBtn.className = 'btn btn-outline btn-sm';
+        autoBtn.textContent = '✨ Auto Adjust';
+        autoBtn.addEventListener('click', () => quickAutoAdjustA4Page(p, autoBtn));
+        actions.appendChild(autoBtn);
+
+        const stack = state.pageUndoStacks.get(p.id) || [];
+        if (stack.length > 0) {
+          const undoBtn = document.createElement('button');
+          undoBtn.type = 'button';
+          undoBtn.className = 'btn btn-outline btn-sm';
+          undoBtn.textContent = '↩ Undo';
+          undoBtn.addEventListener('click', () => undoA4Page(p.id, undoBtn));
+          actions.appendChild(undoBtn);
+        }
       } else {
         const openBtn = document.createElement('a');
         openBtn.href = window.apiUrl(p.previewUrl);
@@ -563,10 +583,96 @@
     try {
       const res = await api(`/api/jobs/${state.job.id}/files/${fileId}`, { method: 'DELETE' });
       state.job = res.job;
+      state.pageUndoStacks.delete(fileId);
       renderFiles();
       updatePricingUI();
       showToast('Document removed');
     } catch (err) {
+      showError(err.message);
+    }
+  }
+
+  function pushPageUndo(pageId, blob) {
+    if (!pageId || !blob) return;
+    const stack = state.pageUndoStacks.get(pageId) || [];
+    stack.push(blob);
+    if (stack.length > 10) stack.shift();
+    state.pageUndoStacks.set(pageId, stack);
+  }
+
+  async function quickAutoAdjustA4Page(page, btn) {
+    if (!state.job || !page || !window.PassportStudio) return;
+    const origLabel = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Adjusting...';
+    try {
+      const resp = await fetch(window.apiUrl(page.previewUrl) + '&v=' + Date.now());
+      if (!resp.ok) throw new Error('Could not load document image');
+      const prevBlob = await resp.blob();
+
+      const img = await new Promise((resolve, reject) => {
+        const u = URL.createObjectURL(prevBlob);
+        const el = new Image();
+        el.onload = () => { URL.revokeObjectURL(u); resolve(el); };
+        el.onerror = () => { URL.revokeObjectURL(u); reject(new Error('Image decode failed')); };
+        el.src = u;
+      });
+      const srcCanvas = document.createElement('canvas');
+      srcCanvas.width = img.naturalWidth;
+      srcCanvas.height = img.naturalHeight;
+      const sctx = srcCanvas.getContext('2d');
+      sctx.fillStyle = '#ffffff';
+      sctx.fillRect(0, 0, srcCanvas.width, srcCanvas.height);
+      sctx.drawImage(img, 0, 0);
+
+      const rec = window.PassportStudio.computeAutoAdjust(srcCanvas);
+      const enhanced = window.PassportStudio.renderProcessedPhoto({
+        sourceCanvas: srcCanvas,
+        bgRemoved: false,
+        brightness: Math.max(-18, Math.min(34, rec.brightness)),
+        contrast: Math.max(4, Math.min(30, rec.contrast + 4)),
+        warmth: Math.max(-14, Math.min(14, rec.warmth)),
+        saturation: 6
+      });
+      const newBlob = await window.PassportStudio.canvasToJpegBlob(enhanced, 0.92);
+      pushPageUndo(page.id, prevBlob);
+
+      const res = await api(`/api/jobs/${state.job.id}/files/${page.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'image/jpeg' },
+        body: newBlob
+      });
+      state.job = res.job;
+      state.pageOriginals.delete(page.id);
+      renderFiles();
+      showToast('Auto-Adjustment applied! Tap Undo to revert.');
+    } catch (err) {
+      showError(err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = origLabel;
+    }
+  }
+
+  async function undoA4Page(pageId, btn) {
+    if (!state.job) return;
+    const stack = state.pageUndoStacks.get(pageId) || [];
+    if (!stack.length) return;
+    const prevBlob = stack.pop();
+    btn.disabled = true;
+    btn.textContent = 'Undoing...';
+    try {
+      const res = await api(`/api/jobs/${state.job.id}/files/${pageId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': prevBlob.type || 'image/jpeg' },
+        body: prevBlob
+      });
+      state.job = res.job;
+      state.pageOriginals.delete(pageId);
+      renderFiles();
+      showToast('Reverted previous edit!');
+    } catch (err) {
+      stack.push(prevBlob);
       showError(err.message);
     }
   }
@@ -590,10 +696,12 @@
   function updateIdSlotUI(side) {
     const isFront = side === 'front';
     const canvas = isFront ? state.idCard.frontCanvas : state.idCard.backCanvas;
+    const history = isFront ? state.idCard.frontHistory : state.idCard.backHistory;
     const slot = $(isFront ? 'idSlotFront' : 'idSlotBack');
     const img = $(isFront ? 'idFrontImg' : 'idBackImg');
     const empty = $(isFront ? 'idFrontEmpty' : 'idBackEmpty');
     const editRow = $(isFront ? 'idFrontEditRow' : 'idBackEditRow');
+    const undoBtn = $(isFront ? 'btnIdFrontUndo' : 'btnIdBackUndo');
 
     if (canvas) {
       img.src = canvas.toDataURL('image/jpeg', 0.85);
@@ -609,8 +717,59 @@
       slot.classList.remove('has-file');
     }
 
+    if (undoBtn) {
+      undoBtn.classList.toggle('hidden', !history || history.length === 0);
+    }
+
     $('btnIdContinue').disabled = !(state.idCard.frontCanvas || state.idCard.backCanvas);
     renderIdSheetPreview();
+  }
+
+  function cloneCanvas(src) {
+    if (!src) return null;
+    const c = document.createElement('canvas');
+    c.width = src.width;
+    c.height = src.height;
+    c.getContext('2d').drawImage(src, 0, 0);
+    return c;
+  }
+
+  function pushIdHistory(side, canvas) {
+    if (!canvas) return;
+    const hist = side === 'front' ? state.idCard.frontHistory : state.idCard.backHistory;
+    hist.push(cloneCanvas(canvas));
+    if (hist.length > 10) hist.shift();
+  }
+
+  function autoAdjustIdSide(side) {
+    const isFront = side === 'front';
+    const cur = isFront ? state.idCard.frontCanvas : state.idCard.backCanvas;
+    if (!cur || !window.PassportStudio) return;
+    pushIdHistory(side, cur);
+    const rec = window.PassportStudio.computeAutoAdjust(cur);
+    const enhanced = window.PassportStudio.renderProcessedPhoto({
+      sourceCanvas: cur,
+      bgRemoved: false,
+      brightness: Math.max(-18, Math.min(34, rec.brightness)),
+      contrast: Math.max(4, Math.min(30, rec.contrast + 4)),
+      warmth: Math.max(-14, Math.min(14, rec.warmth)),
+      saturation: 6
+    });
+    if (isFront) state.idCard.frontCanvas = enhanced;
+    else state.idCard.backCanvas = enhanced;
+    updateIdSlotUI(side);
+    showToast(`ID Card ${isFront ? 'Front' : 'Back'} auto-adjusted! Tap Undo to revert.`);
+  }
+
+  function undoIdSide(side) {
+    const isFront = side === 'front';
+    const hist = isFront ? state.idCard.frontHistory : state.idCard.backHistory;
+    if (!hist || !hist.length) return;
+    const prev = hist.pop();
+    if (isFront) state.idCard.frontCanvas = prev;
+    else state.idCard.backCanvas = prev;
+    updateIdSlotUI(side);
+    showToast(`ID Card ${isFront ? 'Front' : 'Back'} edit undone!`);
   }
 
   function renderIdSheetPreview() {
@@ -867,6 +1026,26 @@
   function ensureCropper() {
     if (!state.cropper) {
       state.cropper = new window.DocCropper($('cropCanvas'));
+      state.cropper.onHistoryChange = info => {
+        const undoBtn = $('btnCropUndo');
+        if (undoBtn) undoBtn.disabled = !info.canUndo;
+        const autoBtn = $('btnCropAutoAdjust');
+        if (autoBtn) {
+          autoBtn.classList.toggle('btn-primary', info.enhanceActive);
+          autoBtn.classList.toggle('btn-outline', !info.enhanceActive);
+          autoBtn.textContent = info.enhanceActive ? '✨ Auto Adjust: ON' : '✨ Auto Adjust';
+        }
+        if (state.cropContext === 'a4') {
+          document.querySelectorAll('#aspectChips .chip').forEach(ch => {
+            const want = ch.dataset.aspect ? parseFloat(ch.dataset.aspect) : null;
+            ch.classList.toggle('active', (!want && !info.aspectRatio) || (want && info.aspectRatio && Math.abs(want - info.aspectRatio) < 0.01));
+          });
+        } else if (state.cropContext === 'id_front' || state.cropContext === 'id_back') {
+          document.querySelectorAll('#idCropModeChips .chip').forEach(ch => {
+            ch.classList.toggle('active', ch.dataset.cropMode === info.cropMode);
+          });
+        }
+      };
     }
     return state.cropper;
   }
@@ -880,6 +1059,8 @@
     $('aspectChips').classList.toggle('hidden', !isA4);
     $('idCropModeChips').classList.toggle('hidden', !isId);
     $('passportRatioBadge').classList.toggle('hidden', !isPass);
+    if ($('btnCropAutoAdjust')) $('btnCropAutoAdjust').classList.toggle('hidden', isPass);
+    if ($('btnCropUndo')) $('btnCropUndo').disabled = true;
 
     if (isA4) {
       $('cropModalTitle').textContent = 'Crop & Rotate A4 Document';
@@ -965,6 +1146,13 @@
     try {
       if (state.cropContext === 'a4') {
         if (!state.editingPageId || !state.job) return;
+        const page = (state.job.pages || []).find(p => p.id === state.editingPageId);
+        if (page) {
+          try {
+            const prevResp = await fetch(window.apiUrl(page.previewUrl) + '&v=' + Date.now());
+            if (prevResp.ok) pushPageUndo(page.id, await prevResp.blob());
+          } catch (_) {}
+        }
         const blob = await c.exportBlob(2400, 0.92);
         const res = await api(`/api/jobs/${state.job.id}/files/${state.editingPageId}`, {
           method: 'PUT',
@@ -975,18 +1163,20 @@
         state.pageOriginals.delete(state.editingPageId);
         closeCropper();
         renderFiles();
-        showToast('Crop & rotation saved!');
+        showToast('Crop & adjustment saved!');
       } else if (state.cropContext === 'id_front' || state.cropContext === 'id_back') {
         const cropped = c.exportCanvas(1600);
         if (state.cropContext === 'id_front') {
+          if (state.idCard.frontCanvas) pushIdHistory('front', state.idCard.frontCanvas);
           state.idCard.frontCanvas = cropped;
           updateIdSlotUI('front');
         } else {
+          if (state.idCard.backCanvas) pushIdHistory('back', state.idCard.backCanvas);
           state.idCard.backCanvas = cropped;
           updateIdSlotUI('back');
         }
         closeCropper();
-        showToast('ID Card side cropped!');
+        showToast('ID Card side saved!');
       } else if (state.cropContext === 'passport') {
         // Export crisp 600x750+ (exact 1.2:1.5) passport portrait canvas
         const cropped = c.exportCanvas(900);
@@ -1485,6 +1675,7 @@
     state.job = null;
     state.accessToken = '';
     state.pageOriginals.clear();
+    state.pageUndoStacks.clear();
     $('fileList').innerHTML = '';
     $('btnToStep2').disabled = true;
     $('customerNote').value = '';
@@ -1493,7 +1684,7 @@
     state.selectedMode = state.config && state.config.defaultColorMode === 'color' ? 'color' : 'bw';
 
     // Reset ID Card
-    state.idCard = { frontRawUrl: null, frontCanvas: null, backRawUrl: null, backCanvas: null };
+    state.idCard = { frontRawUrl: null, frontCanvas: null, frontHistory: [], backRawUrl: null, backCanvas: null, backHistory: [] };
     updateIdSlotUI('front');
     updateIdSlotUI('back');
 
@@ -1549,6 +1740,8 @@
     $('idFrontFileInput').addEventListener('change', e => { handleIdSideFile('front', e.target.files[0]); e.target.value = ''; });
     $('idFrontCamInput').addEventListener('change', e => { handleIdSideFile('front', e.target.files[0]); e.target.value = ''; });
     $('btnIdFrontCrop').addEventListener('click', () => openIdCropper('front'));
+    if ($('btnIdFrontAuto')) $('btnIdFrontAuto').addEventListener('click', () => autoAdjustIdSide('front'));
+    if ($('btnIdFrontUndo')) $('btnIdFrontUndo').addEventListener('click', () => undoIdSide('front'));
     $('idFrontPreviewWrap').addEventListener('click', () => {
       if (state.idCard.frontRawUrl) openIdCropper('front');
       else $('idFrontFileInput').click();
@@ -1556,6 +1749,7 @@
     $('btnIdFrontRemove').addEventListener('click', () => {
       state.idCard.frontRawUrl = null;
       state.idCard.frontCanvas = null;
+      state.idCard.frontHistory = [];
       updateIdSlotUI('front');
     });
 
@@ -1564,6 +1758,8 @@
     $('idBackFileInput').addEventListener('change', e => { handleIdSideFile('back', e.target.files[0]); e.target.value = ''; });
     $('idBackCamInput').addEventListener('change', e => { handleIdSideFile('back', e.target.files[0]); e.target.value = ''; });
     $('btnIdBackCrop').addEventListener('click', () => openIdCropper('back'));
+    if ($('btnIdBackAuto')) $('btnIdBackAuto').addEventListener('click', () => autoAdjustIdSide('back'));
+    if ($('btnIdBackUndo')) $('btnIdBackUndo').addEventListener('click', () => undoIdSide('back'));
     $('idBackPreviewWrap').addEventListener('click', () => {
       if (state.idCard.backRawUrl) openIdCropper('back');
       else $('idBackFileInput').click();
@@ -1571,6 +1767,7 @@
     $('btnIdBackRemove').addEventListener('click', () => {
       state.idCard.backRawUrl = null;
       state.idCard.backCanvas = null;
+      state.idCard.backHistory = [];
       updateIdSlotUI('back');
     });
 
@@ -1748,6 +1945,20 @@
     $('btnCancelCrop2').addEventListener('click', closeCropper);
     $('btnRotateLeft').addEventListener('click', () => state.cropper && state.cropper.rotate(-90));
     $('btnRotateRight').addEventListener('click', () => state.cropper && state.cropper.rotate(90));
+    if ($('btnCropAutoAdjust')) {
+      $('btnCropAutoAdjust').addEventListener('click', () => {
+        if (!state.cropper) return;
+        const active = state.cropper.autoAdjust();
+        showToast(active ? 'Auto-Adjustment applied! Tap Undo to revert.' : 'Auto-Adjustment turned off');
+      });
+    }
+    if ($('btnCropUndo')) {
+      $('btnCropUndo').addEventListener('click', () => {
+        if (state.cropper && state.cropper.undo()) {
+          showToast('Last change undone');
+        }
+      });
+    }
     $('btnResetCrop').addEventListener('click', () => state.cropper && state.cropper.resetCrop());
     $('btnApplyCrop').addEventListener('click', applyCropAndSave);
 

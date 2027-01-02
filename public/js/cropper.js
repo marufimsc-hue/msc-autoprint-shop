@@ -31,8 +31,76 @@
 
       this.imgRect = { x: 0, y: 0, w: 0, h: 0 };
       this.dragState = null;
+      this.dragMoved = false;
+      this.dragStartSnap = null;
+
+      // Auto-adjustment enhancement state & Undo history stack
+      this.enhance = { active: false, brightness: 0, contrast: 0, warmth: 0, saturation: 0 };
+      this.history = [];
+      this.onHistoryChange = null;
+      this._cachedCanvas = null;
+      this._cachedKey = '';
 
       this._bindEvents();
+    }
+
+    _snapshot() {
+      return {
+        rotation: this.rotation,
+        crop: { ...this.crop },
+        quad: this.quad.map(q => ({ ...q })),
+        cropMode: this.cropMode,
+        aspectRatio: this.aspectRatio,
+        enhance: { ...this.enhance }
+      };
+    }
+
+    _pushHistory(snap = null) {
+      const entry = snap || this._snapshot();
+      this.history.push(entry);
+      if (this.history.length > 30) this.history.shift();
+      this._emitHistory();
+    }
+
+    _emitHistory() {
+      if (typeof this.onHistoryChange === 'function') {
+        this.onHistoryChange({
+          canUndo: this.history.length > 0,
+          count: this.history.length,
+          enhanceActive: Boolean(this.enhance && this.enhance.active),
+          cropMode: this.cropMode,
+          aspectRatio: this.aspectRatio
+        });
+      }
+    }
+
+    canUndo() {
+      return this.history.length > 0;
+    }
+
+    undo() {
+      if (!this.history.length) return false;
+      const prev = this.history.pop();
+      this.rotation = prev.rotation;
+      this.crop = { ...prev.crop };
+      this.quad = prev.quad.map(q => ({ ...q }));
+      this.cropMode = prev.cropMode;
+      this.aspectRatio = prev.aspectRatio;
+      this.enhance = { ...prev.enhance };
+      this._invalidateCache();
+      this.render();
+      this._emitHistory();
+      return true;
+    }
+
+    _invalidateCache() {
+      this._cachedCanvas = null;
+      this._cachedKey = '';
+    }
+
+    _getCacheKey() {
+      const e = this.enhance;
+      return `${this.rotation}|${e.active ? 1 : 0}|${e.brightness}|${e.contrast}|${e.warmth}|${e.saturation}`;
     }
 
     loadImage(src) {
@@ -42,8 +110,12 @@
         img.onload = () => {
           this.sourceImg = img;
           this.rotation = 0;
-          this.resetCrop();
+          this.enhance = { active: false, brightness: 0, contrast: 0, warmth: 0, saturation: 0 };
+          this.history = [];
+          this._invalidateCache();
+          this.resetCrop(false);
           this.render();
+          this._emitHistory();
           resolve();
         };
         img.onerror = () => reject(new Error('Could not load image into editor'));
@@ -60,8 +132,10 @@
       };
     }
 
-    setCropMode(mode) {
-      this.cropMode = mode === 'quad' ? 'quad' : 'rect';
+    setCropMode(mode, recordHistory = true) {
+      const next = mode === 'quad' ? 'quad' : 'rect';
+      if (recordHistory && next !== this.cropMode) this._pushHistory();
+      this.cropMode = next;
       if (this.cropMode === 'quad') {
         this.aspectRatio = null;
         // Initialize quad from current rect if user switched from rect
@@ -74,15 +148,26 @@
         ];
       }
       this.render();
+      this._emitHistory();
     }
 
     rotate(deltaDeg) {
+      this._pushHistory();
       this.rotation = (this.rotation + deltaDeg + 360) % 360;
-      this.resetCrop();
+      this._invalidateCache();
+      this.resetCrop(false);
       this.render();
+      this._emitHistory();
     }
 
-    resetCrop() {
+    resetCrop(recordHistory = true) {
+      if (recordHistory && this.sourceImg) {
+        this._pushHistory();
+      }
+      if (recordHistory) {
+        this.enhance = { active: false, brightness: 0, contrast: 0, warmth: 0, saturation: 0 };
+        this._invalidateCache();
+      }
       if (this.cropMode === 'quad') {
         this.quad = [
           { x: 0.06, y: 0.06 },
@@ -91,6 +176,7 @@
           { x: 0.06, y: 0.94 }
         ];
         this.render();
+        this._emitHistory();
         return;
       }
       this.crop = { x: 0.02, y: 0.02, w: 0.96, h: 0.96 };
@@ -99,15 +185,93 @@
       } else {
         this.render();
       }
+      this._emitHistory();
     }
 
     setAspect(ratio) {
-      this.aspectRatio = ratio || null;
+      const next = ratio || null;
+      if (next !== this.aspectRatio) this._pushHistory();
+      this.aspectRatio = next;
       if (this.aspectRatio) {
         this.cropMode = 'rect';
         this.applyAspect(this.aspectRatio);
       }
       this.render();
+      this._emitHistory();
+    }
+
+    /**
+     * Auto-adjust brightness, contrast, white balance, and vibrancy for crisp print output.
+     * Samples the active crop region so surrounding desk/background doesn't skew exposure.
+     */
+    autoAdjust() {
+      if (!this.sourceImg) return false;
+      this._pushHistory();
+
+      if (this.enhance.active) {
+        this.enhance = { active: false, brightness: 0, contrast: 0, warmth: 0, saturation: 0 };
+        this._invalidateCache();
+        this.render();
+        this._emitHistory();
+        return false;
+      }
+
+      const { rotCanvas, rotSz } = this._renderRotatedSource(false);
+      let bx, by, bw, bh;
+      if (this.cropMode === 'quad') {
+        const xs = this.quad.map(p => p.x);
+        const ys = this.quad.map(p => p.y);
+        bx = Math.max(0, Math.floor(Math.min(...xs) * rotSz.w));
+        by = Math.max(0, Math.floor(Math.min(...ys) * rotSz.h));
+        bw = Math.max(16, Math.min(rotSz.w - bx, Math.ceil((Math.max(...xs) - Math.min(...xs)) * rotSz.w)));
+        bh = Math.max(16, Math.min(rotSz.h - by, Math.ceil((Math.max(...ys) - Math.min(...ys)) * rotSz.h)));
+      } else {
+        bx = Math.max(0, Math.floor(this.crop.x * rotSz.w));
+        by = Math.max(0, Math.floor(this.crop.y * rotSz.h));
+        bw = Math.max(16, Math.min(rotSz.w - bx, Math.ceil(this.crop.w * rotSz.w)));
+        bh = Math.max(16, Math.min(rotSz.h - by, Math.ceil(this.crop.h * rotSz.h)));
+      }
+
+      const sw = Math.min(240, bw);
+      const sh = Math.max(16, Math.round((bh / bw) * sw));
+      const tmp = document.createElement('canvas');
+      tmp.width = sw;
+      tmp.height = sh;
+      const tctx = tmp.getContext('2d');
+      tctx.drawImage(rotCanvas, bx, by, bw, bh, 0, 0, sw, sh);
+      const data = tctx.getImageData(0, 0, sw, sh).data;
+
+      const hist = new Uint32Array(256);
+      let sumR = 0, sumG = 0, sumB = 0;
+      const total = sw * sh;
+      for (let i = 0; i < data.length; i += 4) {
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        const lum = Math.min(255, Math.max(0, Math.round(0.299 * r + 0.587 * g + 0.114 * b)));
+        hist[lum]++;
+        sumR += r; sumG += g; sumB += b;
+      }
+
+      let cum = 0, p5 = 0, p50 = 128, p95 = 255;
+      for (let i = 0; i < 256; i++) {
+        cum += hist[i];
+        if (cum <= total * 0.05) p5 = i;
+        if (cum <= total * 0.50) p50 = i;
+        if (cum <= total * 0.95) p95 = i;
+      }
+
+      const brightness = Math.max(-18, Math.min(34, Math.round((154 - p50) * 0.45)));
+      const spread = Math.max(45, p95 - p5);
+      const contrast = Math.max(4, Math.min(30, Math.round(((210 - spread) / 210) * 34) + 6));
+      const avgR = sumR / total;
+      const avgB = sumB / total;
+      const warmth = Math.max(-14, Math.min(14, Math.round((avgB - avgR) * 0.16)));
+      const saturation = 6;
+
+      this.enhance = { active: true, brightness, contrast, warmth, saturation };
+      this._invalidateCache();
+      this.render();
+      this._emitHistory();
+      return true;
     }
 
     applyAspect(ratio) {
@@ -167,16 +331,13 @@
       const oy = (cssH - drawH) / 2;
       this.imgRect = { x: ox, y: oy, w: drawW, h: drawH };
 
-      // Draw rotated source image
-      ctx.save();
-      ctx.translate(ox + drawW / 2, oy + drawH / 2);
-      ctx.rotate((this.rotation * Math.PI) / 180);
-      if (this.rotation === 90 || this.rotation === 270) {
-        ctx.drawImage(this.sourceImg, -drawH / 2, -drawW / 2, drawH, drawW);
-      } else {
-        ctx.drawImage(this.sourceImg, -drawW / 2, -drawH / 2, drawW, drawH);
+      // Draw rotated (and optionally auto-adjusted) source image using cached canvas
+      const key = this._getCacheKey();
+      if (!this._cachedCanvas || this._cachedKey !== key) {
+        this._cachedCanvas = this._renderPreviewSource(1200);
+        this._cachedKey = key;
       }
-      ctx.restore();
+      ctx.drawImage(this._cachedCanvas, ox, oy, drawW, drawH);
 
       if (this.cropMode === 'quad') {
         this._renderQuadOverlay(ctx, ox, oy, drawW, drawH);
@@ -375,6 +536,8 @@
       const mode = this._hitTest(p.x, p.y);
       if (!mode) return;
       e.preventDefault();
+      this.dragMoved = false;
+      this.dragStartSnap = this._snapshot();
       this.dragState = {
         mode,
         startX: p.x,
@@ -388,6 +551,9 @@
       if (!this.dragState || !this.sourceImg) return;
       e.preventDefault();
       const p = this._getPointer(e);
+      if (Math.hypot(p.x - this.dragState.startX, p.y - this.dragState.startY) > 2) {
+        this.dragMoved = true;
+      }
       const r = this.imgRect;
       const dx = (p.x - this.dragState.startX) / r.w;
       const dy = (p.y - this.dragState.startY) / r.h;
@@ -462,7 +628,12 @@
     };
 
     _onUp = () => {
+      if (this.dragState && this.dragMoved && this.dragStartSnap) {
+        this._pushHistory(this.dragStartSnap);
+      }
       this.dragState = null;
+      this.dragMoved = false;
+      this.dragStartSnap = null;
     };
 
     _bindEvents() {
@@ -478,7 +649,74 @@
       });
     }
 
-    _renderRotatedSource() {
+    _applyEnhanceToCanvas(canvas) {
+      const e = this.enhance;
+      if (!e || !e.active) return canvas;
+      const w = canvas.width;
+      const h = canvas.height;
+      const ctx = canvas.getContext('2d');
+      const imgData = ctx.getImageData(0, 0, w, h);
+      const d = imgData.data;
+
+      const bOff = e.brightness * 1.85;
+      const cVal = e.contrast * 1.55;
+      const cFactor = (259 * (cVal + 255)) / (255 * (259 - cVal));
+      const satFactor = 1 + (e.saturation / 100) * 1.1;
+      const warmR = e.warmth * 0.65;
+      const warmB = -e.warmth * 0.65;
+
+      for (let i = 0; i < d.length; i += 4) {
+        let r = d[i] + bOff + warmR;
+        let g = d[i + 1] + bOff;
+        let b = d[i + 2] + bOff + warmB;
+
+        r = cFactor * (r - 128) + 128;
+        g = cFactor * (g - 128) + 128;
+        b = cFactor * (b - 128) + 128;
+
+        if (e.saturation !== 0) {
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+          r = lum + (r - lum) * satFactor;
+          g = lum + (g - lum) * satFactor;
+          b = lum + (b - lum) * satFactor;
+        }
+
+        d[i] = r < 0 ? 0 : (r > 255 ? 255 : r);
+        d[i + 1] = g < 0 ? 0 : (g > 255 ? 255 : g);
+        d[i + 2] = b < 0 ? 0 : (b > 255 ? 255 : b);
+        d[i + 3] = 255;
+      }
+      ctx.putImageData(imgData, 0, 0);
+      return canvas;
+    }
+
+    _renderPreviewSource(maxDim = 1200) {
+      const rotSz = this.getRotatedSize();
+      const scale = Math.min(1, maxDim / Math.max(rotSz.w, rotSz.h));
+      const w = Math.max(10, Math.round(rotSz.w * scale));
+      const h = Math.max(10, Math.round(rotSz.h * scale));
+      const rotCanvas = document.createElement('canvas');
+      rotCanvas.width = w;
+      rotCanvas.height = h;
+      const rctx = rotCanvas.getContext('2d');
+      rctx.fillStyle = '#ffffff';
+      rctx.fillRect(0, 0, w, h);
+      rctx.save();
+      rctx.translate(w / 2, h / 2);
+      rctx.rotate((this.rotation * Math.PI) / 180);
+      if (this.rotation === 90 || this.rotation === 270) {
+        rctx.drawImage(this.sourceImg, -h / 2, -w / 2, h, w);
+      } else {
+        rctx.drawImage(this.sourceImg, -w / 2, -h / 2, w, h);
+      }
+      rctx.restore();
+      if (this.enhance && this.enhance.active) {
+        this._applyEnhanceToCanvas(rotCanvas);
+      }
+      return rotCanvas;
+    }
+
+    _renderRotatedSource(applyEnhance = true) {
       const rotSz = this.getRotatedSize();
       const rotCanvas = document.createElement('canvas');
       rotCanvas.width = rotSz.w;
@@ -491,6 +729,9 @@
       rctx.rotate((this.rotation * Math.PI) / 180);
       rctx.drawImage(this.sourceImg, -this.sourceImg.naturalWidth / 2, -this.sourceImg.naturalHeight / 2);
       rctx.restore();
+      if (applyEnhance && this.enhance && this.enhance.active) {
+        this._applyEnhanceToCanvas(rotCanvas);
+      }
       return { rotCanvas, rotSz };
     }
 
