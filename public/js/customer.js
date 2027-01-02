@@ -329,6 +329,61 @@
   }
 
   // -------------------------------------------------------------------------
+  // PDF.js Lazy Loader & Page-1 Renderer (Real preview + strictly Page 1!)
+  // -------------------------------------------------------------------------
+  let pdfJsPromise = null;
+  function loadPdfJs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    if (pdfJsPromise) return pdfJsPromise;
+    pdfJsPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+      s.async = true;
+      s.onload = () => {
+        if (!window.pdfjsLib) {
+          pdfJsPromise = null;
+          return reject(new Error('PDF preview library failed to initialize'));
+        }
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+          'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        resolve(window.pdfjsLib);
+      };
+      s.onerror = () => {
+        pdfJsPromise = null;
+        reject(new Error('Could not load PDF preview library'));
+      };
+      document.head.appendChild(s);
+    });
+    return pdfJsPromise;
+  }
+
+  async function renderPdfFirstPageToJpeg(file, maxSide = 2100) {
+    const pdfjs = await loadPdfJs();
+    const buf = await file.arrayBuffer();
+    const pdfDoc = await pdfjs.getDocument({ data: buf }).promise;
+    const totalPages = pdfDoc.numPages || 1;
+    const page = await pdfDoc.getPage(1);
+
+    const baseViewport = page.getViewport({ scale: 1 });
+    const longest = Math.max(baseViewport.width, baseViewport.height) || 1;
+    const scale = Math.min(3.2, Math.max(1.5, maxSide / longest));
+    const viewport = page.getViewport({ scale });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    const blob = await new Promise((resolve, reject) => {
+      canvas.toBlob(b => (b ? resolve(b) : reject(new Error('PDF page render failed'))), 'image/jpeg', 0.93);
+    });
+    return { blob, totalPages };
+  }
+
+  // -------------------------------------------------------------------------
   // OPTION 1: A4 Document Upload, List, Remove, Crop & Rotate
   // -------------------------------------------------------------------------
   function renderFiles() {
@@ -345,10 +400,11 @@
       thumbWrap.className = 'file-thumb-wrap';
 
       if (p.type === 'pdf') {
-        const pdfDiv = document.createElement('div');
-        pdfDiv.className = 'pdf-badge';
-        pdfDiv.innerHTML = `<div class="pdf-badge-label">PDF</div><div style="font-size:0.78rem;color:#334155;font-weight:700;">${p.pageCount} page${p.pageCount === 1 ? '' : 's'}</div>`;
-        thumbWrap.appendChild(pdfDiv);
+        const frame = document.createElement('iframe');
+        frame.src = window.apiUrl(p.previewUrl) + '#page=1&toolbar=0&navpanes=0&scrollbar=0';
+        frame.title = p.name;
+        frame.style.cssText = 'width:100%;height:100%;border:none;background:#fff;';
+        thumbWrap.appendChild(frame);
       } else {
         const img = document.createElement('img');
         img.src = window.apiUrl(p.previewUrl) + '&v=' + Date.now();
@@ -368,44 +424,16 @@
 
       const meta = document.createElement('div');
       meta.className = 'file-meta';
-      meta.textContent = p.type === 'pdf'
-        ? `PDF Document • ${p.pageCount} page(s)`
-        : 'Tap Crop / Rotate to adjust';
+      if (p.type === 'pdf') {
+        meta.textContent = 'PDF • Only Page 1 will print (1 page)';
+      } else if (/Page 1\)\.jpg$/i.test(p.name)) {
+        meta.textContent = 'PDF Page 1 Preview • Tap Crop / Rotate to adjust';
+      } else {
+        meta.textContent = 'Tap Crop / Rotate to adjust';
+      }
 
       body.appendChild(name);
       body.appendChild(meta);
-
-      if (p.type === 'pdf') {
-        const pcWrap = document.createElement('div');
-        pcWrap.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:0.78rem;font-weight:700;';
-        pcWrap.innerHTML = '<span>Pages:</span>';
-        const inp = document.createElement('input');
-        inp.type = 'number';
-        inp.min = '1';
-        inp.max = '200';
-        inp.value = String(p.pageCount || 1);
-        inp.className = 'input';
-        inp.style.cssText = 'width:68px;padding:4px 8px;font-size:0.84rem;';
-        inp.addEventListener('change', async () => {
-          const val = Math.max(1, Math.min(200, parseInt(inp.value, 10) || 1));
-          inp.value = String(val);
-          try {
-            const res = await api(`/api/jobs/${state.job.id}/files/${p.id}/pages`, {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ pageCount: val })
-            });
-            state.job = res.job;
-            renderFiles();
-            updatePricingUI();
-            showToast('Page count updated');
-          } catch (err) {
-            showError(err.message);
-          }
-        });
-        pcWrap.appendChild(inp);
-        body.appendChild(pcWrap);
-      }
 
       const actions = document.createElement('div');
       actions.className = 'file-actions';
@@ -417,6 +445,13 @@
         editBtn.textContent = 'Crop / Rotate';
         editBtn.addEventListener('click', () => openA4Cropper(p));
         actions.appendChild(editBtn);
+      } else {
+        const openBtn = document.createElement('a');
+        openBtn.href = window.apiUrl(p.previewUrl);
+        openBtn.target = '_blank';
+        openBtn.className = 'btn btn-outline btn-sm';
+        openBtn.textContent = 'View PDF';
+        actions.appendChild(openBtn);
       }
 
       const rmBtn = document.createElement('button');
@@ -444,6 +479,7 @@
       prog.classList.remove('hidden');
 
       let lastUploadedImage = null;
+      let multiPagePdfNotice = '';
 
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
@@ -452,8 +488,25 @@
         let mime = file.type;
         let payloadBlob = file;
         let uploadName = file.name;
+        const isPdf = mime === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
 
-        if (mime === 'image/webp' || file.name.toLowerCase().endsWith('.webp')) {
+        if (isPdf) {
+          // Render Page 1 to crisp high-res JPEG so BOTH preview & strictly-Page-1 printing work on every device/printer!
+          prog.textContent = `Preparing Page 1 preview for ${file.name}...`;
+          try {
+            const { blob, totalPages } = await renderPdfFirstPageToJpeg(file);
+            payloadBlob = blob;
+            mime = 'image/jpeg';
+            uploadName = file.name.replace(/\.pdf$/i, '') + ' (Page 1).jpg';
+            if (totalPages > 1) {
+              multiPagePdfNotice = `"${file.name}" has ${totalPages} pages — only Page 1 will be printed!`;
+            }
+          } catch (pdfErr) {
+            console.warn('PDF.js render unavailable, falling back to raw PDF (Page 1 only):', pdfErr);
+            payloadBlob = file;
+            mime = 'application/pdf';
+          }
+        } else if (mime === 'image/webp' || file.name.toLowerCase().endsWith('.webp')) {
           payloadBlob = await convertImageFileToJpeg(file);
           mime = 'image/jpeg';
           uploadName = file.name.replace(/\.webp$/i, '.jpg');
@@ -471,13 +524,17 @@
         });
         state.job = res.job;
         const added = state.job.pages.find(x => !beforeIds.has(x.id));
-        if (added && added.type === 'image') lastUploadedImage = added;
+        if (!isPdf && added && added.type === 'image') lastUploadedImage = added;
       }
 
       prog.classList.add('hidden');
       renderFiles();
       updatePricingUI();
-      showToast(`${files.length} file${files.length === 1 ? '' : 's'} uploaded!`);
+      if (multiPagePdfNotice) {
+        showToast(multiPagePdfNotice, 4500);
+      } else {
+        showToast(`${files.length} file${files.length === 1 ? '' : 's'} uploaded!`);
+      }
 
       if (files.length === 1 && lastUploadedImage) {
         openA4Cropper(lastUploadedImage);

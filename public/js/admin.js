@@ -575,6 +575,10 @@
       cap.textContent = `${p.name} (${p.pageCount || 1} page${(p.pageCount || 1) === 1 ? '' : 's'})`;
       body.appendChild(cap);
       if (p.type === 'pdf') {
+        const frame = document.createElement('iframe');
+        frame.src = window.apiUrl(p.previewUrl) + '#page=1';
+        frame.style.cssText = 'width:100%;height:56vh;border:none;border-radius:8px;background:#fff;margin-bottom:8px;display:block;';
+        body.appendChild(frame);
         const link = document.createElement('a');
         link.href = window.apiUrl(p.previewUrl);
         link.target = '_blank';
